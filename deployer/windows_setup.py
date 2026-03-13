@@ -997,49 +997,31 @@ class WindowsSetup:
             try:
                 self._run(
                     cmd + ["daemon", "stop"],
-                    capture_output=True, timeout=10, env=env,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=10, env=env,
                 )
             except Exception:
                 pass
 
             time.sleep(1)
 
-            # Try daemon start first (works if scheduled task exists)
-            # Fall back to direct gateway process if no task installed
-            # Note: first-ever gateway start can be very slow (60-90s) due to
-            # update checks, plugin loading, memory backend init, etc.
-            started = False
-            r = self._run(
-                cmd + ["daemon", "start"],
-                capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=120, env=env,
+            # Start gateway directly as a detached background process.
+            # We intentionally skip "openclaw daemon start" because it:
+            #   1) Spawns a child gateway process that inherits pipe handles,
+            #      causing subprocess.run(capture_output=True) to deadlock on
+            #      Windows (pipe stays open as long as the gateway child runs).
+            #   2) Then polls health for up to 60s, adding unnecessary latency.
+            # Instead, we just launch "openclaw gateway" detached and poll
+            # health ourselves — simpler and avoids the pipe deadlock.
+            import subprocess as _sp
+            gw_proc = _sp.Popen(
+                cmd + ["gateway"],
+                env=env,
+                stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
+                creationflags=_sp.CREATE_NO_WINDOW | _sp.DETACHED_PROCESS,
+                close_fds=True,
             )
-            if r.returncode == 0:
-                self.log.info("  Gateway started via daemon")
-                started = True
-            else:
-                self.log.info("  daemon start failed, starting gateway directly…")
-
-            # Check if gateway is reachable after daemon start
-            if started:
-                time.sleep(3)
-                try:
-                    with socket.create_connection(("127.0.0.1", port), timeout=2):
-                        pass  # reachable
-                except (ConnectionRefusedError, OSError):
-                    started = False
-                    self.log.info("  daemon started but gateway not reachable, trying direct start…")
-
-            # Direct start as background process (no scheduled task needed)
-            if not started:
-                import subprocess as _sp
-                gw_proc = _sp.Popen(
-                    cmd + ["gateway"],
-                    env=env,
-                    stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
-                    creationflags=_sp.CREATE_NO_WINDOW | _sp.DETACHED_PROCESS,
-                )
-                self.log.info(f"  Gateway started directly (pid={gw_proc.pid})")
+            self.log.info(f"  Gateway started (pid={gw_proc.pid})")
 
             dashboard_url = f"http://127.0.0.1:{port}/"
             self._dashboard_url = dashboard_url
