@@ -507,6 +507,8 @@ class WindowsSetup:
             self.log.error("npm not found")
             return False
         try:
+            # Ensure node_dir exists even when using system Node
+            self.node_dir.mkdir(parents=True, exist_ok=True)
             env = self._get_env()
 
             # Set prefix so `npm install -g` puts openclaw.cmd in our dir
@@ -1390,16 +1392,28 @@ class WindowsSetup:
         try:
             global_npmrc_dir = self.node_dir / "etc"
             global_npmrc_dir.mkdir(parents=True, exist_ok=True)
-            env["npm_config_globalconfig"] = str(global_npmrc_dir / "npmrc")
+            npmrc_path = global_npmrc_dir / "npmrc"
+            # Ensure the npmrc file exists and is writable
+            if not npmrc_path.exists():
+                npmrc_path.touch()
+            env["npm_config_globalconfig"] = str(npmrc_path)
         except Exception:
             # Fall back: use temp dir if node_dir/etc is not writable
             try:
                 import tempfile
                 fallback = Path(tempfile.gettempdir()) / "openclaw_npmrc"
                 fallback.mkdir(parents=True, exist_ok=True)
-                env["npm_config_globalconfig"] = str(fallback / "npmrc")
+                npmrc_fallback = fallback / "npmrc"
+                if not npmrc_fallback.exists():
+                    npmrc_fallback.touch()
+                env["npm_config_globalconfig"] = str(npmrc_fallback)
             except Exception:
                 pass
+
+        # Force npm prefix to our managed dir (avoids writing to system dirs)
+        env["npm_config_prefix"] = str(self.node_dir)
+        # Prevent npm from reading user-level npmrc in unexpected locations
+        env["npm_config_userconfig"] = str(self.node_dir / "etc" / "npmrc")
 
         return env
 
