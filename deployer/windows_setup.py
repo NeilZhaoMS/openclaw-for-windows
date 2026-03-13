@@ -1097,13 +1097,16 @@ class WindowsSetup:
             self.log.info("检测到已有桌面客户端，将覆盖更新…")
             # Kill running MicroClaw to release file locks
             try:
+                self.log.info("  Stopping running MicroClaw…")
                 self._run(
                     ["taskkill", "/F", "/IM", "MicroClaw.exe"],
-                    capture_output=True, timeout=10,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    timeout=10,
                 )
-                time.sleep(1)
+                time.sleep(2)
             except Exception:
                 pass
+            self.log.info("  Removing old installation…")
             shutil.rmtree(install_dir, ignore_errors=True)
 
         # 1. Try local bundled zip
