@@ -170,7 +170,7 @@ class DeployerApp(tk.Tk):
         def _do():
             self._progress["value"] = 100
             self._status_label.config(text="✓  安装完成！", fg=SUCCESS)
-            self._subtitle.config(text="MicroClaw 已启动，网关将自动初始化")
+            self._subtitle.config(text="OpenClaw 已就绪，浏览器即将打开")
             self._install_btn.config(state="normal", text="完成", bg=SUCCESS,
                                       command=self.destroy)
             self._cancel_btn.pack_forget()
@@ -195,12 +195,13 @@ class DeployerApp(tk.Tk):
             (30, "安装 Node.js…",       ws.install_node_windows),
             (40, "配置 npm 镜像…",      ws.setup_npm_mirror),
             (55, "安装 OpenClaw…",      ws.install_openclaw_windows),
-            (65, "配置 PATH…",          ws.add_to_path),
+            (65, "配置系统 PATH…",      ws.add_to_path),
             (75, "写入配置文件…",       ws.write_config),
-            (80, "验证安装…",           self._verify),
-            (85, "安装桌面客户端…",     ws.install_desktop_client),
-            (90, "创建桌面快捷方式…",   ws.create_desktop_shortcut),
-            (95, "启动桌面客户端…",     ws.launch_desktop_client),
+            (82, "安装网关服务…",       ws.run_onboard),
+            (88, "启动网关…",           ws.start_gateway),
+            (93, "安装桌面客户端…",     ws.install_desktop_client),
+            (97, "创建桌面快捷方式…",   ws.create_desktop_shortcut),
+            (97, "验证安装…",           self._verify),
         ]
 
         # Pre-step: execution policy

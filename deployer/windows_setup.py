@@ -339,14 +339,6 @@ class WindowsSetup:
         """Download and install Node.js on Windows from npmmirror."""
         self.log.step(f"Installing Node.js on Windows ({self._mirror_name})…")
 
-        # Clean up stale npmrc from previous installs (may have wrong permissions)
-        try:
-            stale_npmrc = self.node_dir / "etc" / "npmrc"
-            if stale_npmrc.exists():
-                stale_npmrc.unlink(missing_ok=True)
-        except Exception:
-            pass
-
         version = self._resolve_latest_version(self.node_version)
         if not _VERSION_RE.match(version):
             self.log.error(f"Invalid resolved version: {version!r}")
@@ -561,9 +553,6 @@ class WindowsSetup:
             return True
         except Exception as e:
             self.log.error(f"npm config failed: {e}")
-            self.log.info(f"  node_dir: {self.node_dir}")
-            self.log.info(f"  node_dir exists: {self.node_dir.exists()}")
-            self.log.info(f"  npm_config_globalconfig: {env.get('npm_config_globalconfig', 'NOT SET')}")
             return False
 
     # ────────────────────── OpenClaw ──────────────────────
@@ -997,49 +986,43 @@ class WindowsSetup:
             try:
                 self._run(
                     cmd + ["daemon", "stop"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    timeout=10, env=env,
+                    capture_output=True, timeout=10, env=env,
                 )
             except Exception:
                 pass
 
             time.sleep(1)
 
-            # Start gateway directly as a detached background process.
-            # We intentionally skip "openclaw daemon start" because it:
-            #   1) Spawns a child gateway process that inherits pipe handles,
-            #      causing subprocess.run(capture_output=True) to deadlock on
-            #      Windows (pipe stays open as long as the gateway child runs).
-            #   2) Then polls health for up to 60s, adding unnecessary latency.
-            # Instead, we just launch "openclaw gateway" detached and poll
-            # health ourselves — simpler and avoids the pipe deadlock.
-            import subprocess as _sp
-            gw_proc = _sp.Popen(
-                cmd + ["gateway"],
-                env=env,
-                stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
-                creationflags=_sp.CREATE_NO_WINDOW | _sp.DETACHED_PROCESS,
-                close_fds=True,
+            # Start via daemon (runs the scheduled task)
+            r = self._run(
+                cmd + ["daemon", "start"],
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=30, env=env,
             )
-            self.log.info(f"  Gateway started (pid={gw_proc.pid})")
+            if r.returncode == 0:
+                self.log.info("  Gateway started via daemon")
+            else:
+                out = (r.stdout + r.stderr).strip()
+                if out:
+                    for line in out.splitlines()[-3:]:
+                        self.log.info(f"  {line}")
+                self.log.warn("daemon start returned non-zero")
 
             dashboard_url = f"http://127.0.0.1:{port}/"
             self._dashboard_url = dashboard_url
             open_url = dashboard_url
             if self._gateway_token:
-                open_url = f"{dashboard_url}#token={self._gateway_token}"
+                open_url = f"{dashboard_url}?token={self._gateway_token}"
 
-            # Wait for gateway to be reachable (first start can take 60-90s)
+            # Wait for gateway to be reachable
             self.log.info("  Waiting for gateway to be ready…")
             ready = False
-            for i in range(60):
+            for i in range(15):
                 try:
                     with socket.create_connection(("127.0.0.1", port), timeout=1):
                         ready = True
                         break
                 except (ConnectionRefusedError, OSError):
-                    if i > 0 and i % 10 == 0:
-                        self.log.info(f"  Still waiting… ({i}s)")
                     time.sleep(1)
 
             if ready:
@@ -1097,16 +1080,13 @@ class WindowsSetup:
             self.log.info("检测到已有桌面客户端，将覆盖更新…")
             # Kill running MicroClaw to release file locks
             try:
-                self.log.info("  Stopping running MicroClaw…")
                 self._run(
                     ["taskkill", "/F", "/IM", "MicroClaw.exe"],
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                    timeout=10,
+                    capture_output=True, timeout=10,
                 )
-                time.sleep(2)
+                time.sleep(1)
             except Exception:
                 pass
-            self.log.info("  Removing old installation…")
             shutil.rmtree(install_dir, ignore_errors=True)
 
         # 1. Try local bundled zip
@@ -1238,14 +1218,12 @@ class WindowsSetup:
 
     def _create_lnk_shortcut(self, desktop: Path, target_exe: Path) -> bool:
         """Create a proper .lnk shortcut to the Electron app via PowerShell."""
-        shortcut_path = desktop / "MicroClaw Desktop.lnk"
-        # Remove stale shortcuts from previous versions
+        shortcut_path = desktop / "MicroClaw.lnk"
+        # Remove stale .url shortcut if exists
         stale_url = desktop / "OpenClaw.url"
         stale_url.unlink(missing_ok=True)
         stale_lnk = desktop / "OpenClaw.lnk"
         stale_lnk.unlink(missing_ok=True)
-        stale_old = desktop / "MicroClaw.lnk"
-        stale_old.unlink(missing_ok=True)
 
         try:
             # Find icon
@@ -1300,7 +1278,7 @@ class WindowsSetup:
 
         url = f"http://127.0.0.1:{port}/"
         if token:
-            url += f"#token={token}"
+            url += f"?token={token}"
 
         shortcut_path = desktop / "MicroClaw.url"
         try:
@@ -1333,28 +1311,6 @@ class WindowsSetup:
         if getattr(sys, 'frozen', False):
             candidates.insert(0, Path(sys._MEIPASS) / "openclaw.ico")
             candidates.insert(1, Path(sys.executable).parent / "openclaw.ico")
-
-    def launch_desktop_client(self) -> bool:
-        """Launch the MicroClaw desktop client (which starts gateway itself)."""
-        self.log.step("Launching MicroClaw…")
-        desktop_exe = self._find_desktop_exe()
-        if not desktop_exe:
-            self.log.warn("Desktop client not found, skipping launch")
-            return True  # Non-fatal
-
-        try:
-            import subprocess as _sp
-            _sp.Popen(
-                [str(desktop_exe)],
-                stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
-                creationflags=_sp.CREATE_NO_WINDOW | _sp.DETACHED_PROCESS,
-                close_fds=True,
-            )
-            self.log.success("MicroClaw launched — gateway will start automatically")
-            return True
-        except Exception as e:
-            self.log.warn(f"Failed to launch desktop client: {e}")
-            return True  # Non-fatal
         for ico in candidates:
             if ico.exists():
                 target_ico.parent.mkdir(parents=True, exist_ok=True)
@@ -1408,31 +1364,9 @@ class WindowsSetup:
             env["PATH"] = path_prefix + env.get("PATH", "")
 
         # Redirect npm global config to our managed dir
-        try:
-            global_npmrc_dir = self.node_dir / "etc"
-            global_npmrc_dir.mkdir(parents=True, exist_ok=True)
-            npmrc_path = global_npmrc_dir / "npmrc"
-            # If npmrc exists but isn't writable (e.g. leftover from admin install),
-            # remove it so npm can recreate it with current user permissions.
-            if npmrc_path.exists():
-                try:
-                    with open(npmrc_path, "a"):
-                        pass  # writable — ok
-                except PermissionError:
-                    try:
-                        npmrc_path.unlink()
-                    except Exception:
-                        pass
-            env["npm_config_globalconfig"] = str(npmrc_path)
-        except Exception:
-            # Fall back: use temp dir if node_dir/etc is not writable
-            try:
-                import tempfile
-                fallback = Path(tempfile.gettempdir()) / "openclaw_npmrc"
-                fallback.mkdir(parents=True, exist_ok=True)
-                env["npm_config_globalconfig"] = str(fallback / "npmrc")
-            except Exception:
-                pass
+        global_npmrc_dir = self.node_dir / "etc"
+        global_npmrc_dir.mkdir(parents=True, exist_ok=True)
+        env["npm_config_globalconfig"] = str(global_npmrc_dir / "npmrc")
 
         return env
 
