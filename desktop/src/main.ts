@@ -167,21 +167,15 @@ async function startGateway(): Promise<void> {
   gatewayToken = config?.gateway?.auth?.token || "";
   const configuredPort = config?.gateway?.port || 18789;
 
-  // Check if a gateway is already running (e.g. started by deployer)
-  // Retry a few times since gateway may still be starting up
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const existing = await checkExistingGateway(configuredPort);
-    if (existing) {
-      gatewayPort = configuredPort;
-      gatewayStatus = "running";
-      mainWindow?.webContents.send("gateway:status", "running");
-      console.log(`Connected to existing gateway on port ${configuredPort}`);
-      connectGatewayWs();
-      return;
-    }
-    if (attempt < 4) {
-      await new Promise((r) => setTimeout(r, 3000));
-    }
+  // Quick check if a gateway is already running (e.g. from a previous session)
+  const existing = await checkExistingGateway(configuredPort);
+  if (existing) {
+    gatewayPort = configuredPort;
+    gatewayStatus = "running";
+    mainWindow?.webContents.send("gateway:status", "running");
+    console.log(`Connected to existing gateway on port ${configuredPort}`);
+    connectGatewayWs();
+    return;
   }
 
   // No existing gateway — start our own

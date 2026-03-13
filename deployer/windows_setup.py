@@ -1328,6 +1328,28 @@ class WindowsSetup:
         if getattr(sys, 'frozen', False):
             candidates.insert(0, Path(sys._MEIPASS) / "openclaw.ico")
             candidates.insert(1, Path(sys.executable).parent / "openclaw.ico")
+
+    def launch_desktop_client(self) -> bool:
+        """Launch the MicroClaw desktop client (which starts gateway itself)."""
+        self.log.step("Launching MicroClaw…")
+        desktop_exe = self._find_desktop_exe()
+        if not desktop_exe:
+            self.log.warn("Desktop client not found, skipping launch")
+            return True  # Non-fatal
+
+        try:
+            import subprocess as _sp
+            _sp.Popen(
+                [str(desktop_exe)],
+                stdin=_sp.DEVNULL, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL,
+                creationflags=_sp.CREATE_NO_WINDOW | _sp.DETACHED_PROCESS,
+                close_fds=True,
+            )
+            self.log.success("MicroClaw launched — gateway will start automatically")
+            return True
+        except Exception as e:
+            self.log.warn(f"Failed to launch desktop client: {e}")
+            return True  # Non-fatal
         for ico in candidates:
             if ico.exists():
                 target_ico.parent.mkdir(parents=True, exist_ok=True)
