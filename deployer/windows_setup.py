@@ -1235,12 +1235,14 @@ class WindowsSetup:
 
     def _create_lnk_shortcut(self, desktop: Path, target_exe: Path) -> bool:
         """Create a proper .lnk shortcut to the Electron app via PowerShell."""
-        shortcut_path = desktop / "MicroClaw.lnk"
-        # Remove stale .url shortcut if exists
+        shortcut_path = desktop / "MicroClaw Desktop.lnk"
+        # Remove stale shortcuts from previous versions
         stale_url = desktop / "OpenClaw.url"
         stale_url.unlink(missing_ok=True)
         stale_lnk = desktop / "OpenClaw.lnk"
         stale_lnk.unlink(missing_ok=True)
+        stale_old = desktop / "MicroClaw.lnk"
+        stale_old.unlink(missing_ok=True)
 
         try:
             # Find icon
