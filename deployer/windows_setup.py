@@ -1006,11 +1006,13 @@ class WindowsSetup:
 
             # Try daemon start first (works if scheduled task exists)
             # Fall back to direct gateway process if no task installed
+            # Note: first-ever gateway start can be very slow (60-90s) due to
+            # update checks, plugin loading, memory backend init, etc.
             started = False
             r = self._run(
                 cmd + ["daemon", "start"],
                 capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=30, env=env,
+                errors="replace", timeout=120, env=env,
             )
             if r.returncode == 0:
                 self.log.info("  Gateway started via daemon")
@@ -1045,15 +1047,17 @@ class WindowsSetup:
             if self._gateway_token:
                 open_url = f"{dashboard_url}#token={self._gateway_token}"
 
-            # Wait for gateway to be reachable
+            # Wait for gateway to be reachable (first start can take 60-90s)
             self.log.info("  Waiting for gateway to be ready…")
             ready = False
-            for i in range(15):
+            for i in range(60):
                 try:
                     with socket.create_connection(("127.0.0.1", port), timeout=1):
                         ready = True
                         break
                 except (ConnectionRefusedError, OSError):
+                    if i > 0 and i % 10 == 0:
+                        self.log.info(f"  Still waiting… ({i}s)")
                     time.sleep(1)
 
             if ready:
