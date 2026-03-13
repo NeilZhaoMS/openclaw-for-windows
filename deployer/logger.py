@@ -87,6 +87,9 @@ class DeployerLogger:
 
     def _emit(self, level: int, msg: str):
         self._logger.log(level, msg)
+        # Flush to disk immediately so logs are available in real-time
+        for handler in self._logger.handlers:
+            handler.flush()
         ts = datetime.now().strftime("%H:%M:%S")
         level_name = logging.getLevelName(level)
         line = f"[{ts}] [{level_name:<7}] {msg}"
