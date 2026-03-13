@@ -83,7 +83,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     #   disabled via skills.entries.<name>.enabled=false in openclaw.json.
     #   An empty list with enable=true disables ALL managed/workspace skills.
     "skills": {
-        "enable": False,
+        "enable": True,
         "allowBundled": [],
         "allowManaged": [],
     },
