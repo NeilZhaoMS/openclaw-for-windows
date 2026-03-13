@@ -20,25 +20,34 @@ export class GatewayManager extends EventEmitter {
     this.stateDir = stateDir;
   }
 
-  /** Resolve path to bundled node.exe */
+  /** Resolve path to node.exe (bundled > .openclaw-node > system) */
   private getNodePath(): string {
+    const fs = require("fs");
+    // 1. Bundled in packaged app
     if (app.isPackaged) {
-      return path.join(process.resourcesPath, "node.exe");
+      const bundled = path.join(process.resourcesPath, "node.exe");
+      if (fs.existsSync(bundled)) return bundled;
     }
-    // Dev: use openclaw-node's bundled node first, fall back to system node
+    // 2. Managed .openclaw-node
     const ocNode = process.env.USERPROFILE
       ? path.join(process.env.USERPROFILE, ".openclaw-node", "node.exe")
       : "";
-    if (ocNode && require("fs").existsSync(ocNode)) return ocNode;
+    if (ocNode && fs.existsSync(ocNode)) return ocNode;
+    // 3. System node (from Program Files or PATH)
+    const sysNode = path.join("C:\\Program Files\\nodejs", "node.exe");
+    if (fs.existsSync(sysNode)) return sysNode;
     return "node";
   }
 
-  /** Resolve path to bundled openclaw entry */
+  /** Resolve path to openclaw entry (bundled > .openclaw-node > npm global) */
   private getOpenClawEntry(): string {
+    const fs = require("fs");
+    // 1. Bundled in packaged app
     if (app.isPackaged) {
-      return path.join(process.resourcesPath, "openclaw", "openclaw.mjs");
+      const bundled = path.join(process.resourcesPath, "openclaw", "openclaw.mjs");
+      if (fs.existsSync(bundled)) return bundled;
     }
-    // Dev: check .openclaw-node install first, then npm global
+    // 2. Search common install locations
     const candidates = [
       process.env.USERPROFILE
         ? path.join(process.env.USERPROFILE, ".openclaw-node", "node_modules", "openclaw", "dist", "index.js")
@@ -52,12 +61,14 @@ export class GatewayManager extends EventEmitter {
       process.env.APPDATA
         ? path.join(process.env.APPDATA, "npm", "node_modules", "openclaw", "openclaw.mjs")
         : "",
+      // System node global
+      path.join("C:\\Program Files\\nodejs", "node_modules", "openclaw", "openclaw.mjs"),
+      path.join("C:\\Program Files\\nodejs", "node_modules", "openclaw", "dist", "index.js"),
     ];
-    const fs = require("fs");
     for (const p of candidates) {
       if (p && fs.existsSync(p)) return p;
     }
-    return candidates[0]; // will fail with a clear error
+    return candidates.find(c => c) || "openclaw";
   }
 
   /** Find a free port */
