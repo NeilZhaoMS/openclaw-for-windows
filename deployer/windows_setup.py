@@ -825,6 +825,8 @@ class WindowsSetup:
             # Bundled skill restriction: allowBundled=[...] limits which built-in skills load.
             if allow_bundled:
                 skills_cfg["allowBundled"] = allow_bundled
+            else:
+                self.log.warn("  Skill whitelist: allowBundled is empty — all bundled skills will load")
 
             # Managed/workspace skill restriction: OpenClaw has no native allowlist for these,
             # so we enumerate any currently known managed skills and disable the ones not
