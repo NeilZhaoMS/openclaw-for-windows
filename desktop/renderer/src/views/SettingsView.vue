@@ -404,10 +404,11 @@
               <div style="display:flex; align-items:center; gap:8px">
                 <span class="row-label">{{ skill.name }}</span>
                 <span class="badge badge-green">已认证</span>
+                <span v-if="!skill.installed" class="badge badge-gray">未安装</span>
               </div>
               <span class="skill-desc">{{ skill.description }}</span>
             </div>
-            <el-switch :model-value="skill.enabled" @change="(val: boolean) => toggleManagedSkill(skill.id, val)" />
+            <el-switch :model-value="skill.enabled" :disabled="!skill.installed" @change="(val: boolean) => toggleManagedSkill(skill.id, val)" />
           </div>
         </div>
 
@@ -420,10 +421,11 @@
               <div style="display:flex; align-items:center; gap:8px">
                 <span class="row-label">{{ skill.name }}</span>
                 <span class="badge badge-orange">未认证</span>
+                <span v-if="!skill.installed" class="badge badge-gray">未安装</span>
               </div>
               <span class="skill-desc">{{ skill.description }}</span>
             </div>
-            <el-switch :model-value="skill.enabled" @change="(val: boolean) => toggleManagedSkill(skill.id, val)" />
+            <el-switch :model-value="skill.enabled" :disabled="!skill.installed" @change="(val: boolean) => toggleManagedSkill(skill.id, val)" />
           </div>
         </div>
 
@@ -1448,6 +1450,12 @@ async function clearChatHistory() {
   background: rgba(255, 149, 0, 0.12);
   color: #ff9500;
   border: 1px solid rgba(255, 149, 0, 0.25);
+}
+
+.badge-gray {
+  background: rgba(142, 142, 147, 0.12);
+  color: #8e8e93;
+  border: 1px solid rgba(142, 142, 147, 0.25);
 }
 
 .skill-count-label {

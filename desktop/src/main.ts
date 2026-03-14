@@ -356,7 +356,7 @@ function registerIpcHandlers(): void {
           }
         }
 
-        results.push({ id: entry.name, name, description, source, certified, enabled });
+        results.push({ id: entry.name, name, description, source, certified, enabled, installed: true });
       }
       return results;
     }
@@ -373,6 +373,7 @@ function registerIpcHandlers(): void {
         managedOnDisk.push({
           id, name: id, description: info.description,
           source: "managed" as const, certified: info.certified, enabled,
+          installed: false,
         });
       }
     }

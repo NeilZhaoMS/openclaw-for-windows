@@ -29,6 +29,7 @@ interface SkillEntry {
   source: 'builtin' | 'custom' | 'managed';
   certified: boolean;
   enabled: boolean;
+  installed: boolean;
 }
 
 interface OpenClawAPI {
