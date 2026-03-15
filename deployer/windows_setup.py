@@ -1668,6 +1668,17 @@ class WindowsSetup:
         node_dir = self.node_dir
         if node_dir.exists():
             self._remove_from_system_path(str(node_dir))
+            # Remove deny-write ACL from builtin skills before deleting
+            builtin_skills_dir = node_dir / "node_modules" / "openclaw" / "skills"
+            if builtin_skills_dir.exists():
+                try:
+                    subprocess.run(
+                        ["icacls", str(builtin_skills_dir),
+                         "/remove:d", "*S-1-1-0", "/T"],
+                        capture_output=True, timeout=30,
+                    )
+                except Exception:
+                    pass
             shutil.rmtree(node_dir, ignore_errors=True)
             self.log.info(f"  已删除 {node_dir}")
 
