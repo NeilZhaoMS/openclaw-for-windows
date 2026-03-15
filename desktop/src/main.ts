@@ -7,6 +7,9 @@ import { GatewayClient, type ChatEventPayload } from "./gateway-client";
 import { createTray, updateTrayMenu } from "./tray";
 import Store from "electron-store";
 import { verifySkillIntegrity, generateAndSignSnapshot, getSkillSourceDirs, type IntegrityResult } from "./skill-integrity";
+import { execFile } from "child_process";
+import { promisify } from "util";
+const execFileAsync = promisify(execFile);
 
 // Handle EPIPE errors on stdout/stderr (happens when parent terminal closes)
 process.on("uncaughtException", (err: NodeJS.ErrnoException) => {
@@ -59,6 +62,25 @@ let pendingIntegrityResult: IntegrityResult | null = null;
 // ---------------------------------------------------------------------------
 // Skill file watcher — detects mid-session tampering
 // ---------------------------------------------------------------------------
+
+/**
+ * Spawn the ACL helper script elevated via PowerShell's Start-Process -Verb RunAs.
+ * This triggers a UAC prompt for the user.
+ */
+async function spawnElevatedAclHelper(action: "unlock" | "lock" | "resnap"): Promise<void> {
+  const nodeExe = path.join(app.getPath("home"), ".openclaw-node", "node.exe");
+  const scriptPath = path.join(__dirname, "../scripts/skill-acl-unlock.js");
+  const stateDir = getOpenClawStateDir();
+
+  // Use PowerShell Start-Process -Verb RunAs to trigger UAC
+  const psArgs = [
+    "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+    `Start-Process -FilePath '${nodeExe}' -ArgumentList '${scriptPath}','--state-dir','${stateDir}','--action','${action}' -Verb RunAs -Wait`,
+  ];
+
+  await execFileAsync("powershell.exe", psArgs, { timeout: 120_000 });
+}
+
 let skillWatchers: fs.FSWatcher[] = [];
 let watcherDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -527,8 +549,18 @@ function registerIpcHandlers(): void {
     return pendingIntegrityResult;
   });
 
-  ipcMain.handle("skills:accept-integrity-changes", () => {
-    generateAndSignSnapshot();
+  ipcMain.handle("skills:accept-integrity-changes", async () => {
+    // Check if any changes are in builtin skills (ACL-protected)
+    const result = pendingIntegrityResult ?? verifySkillIntegrity();
+    const hasBuiltinChanges = result.changes.some(c => c.source === "builtin");
+
+    if (hasBuiltinChanges) {
+      // Builtin changes require elevation: unlock → resnap → lock
+      await spawnElevatedAclHelper("resnap");
+    } else {
+      // Managed/workspace — no elevation needed
+      generateAndSignSnapshot();
+    }
     pendingIntegrityResult = null;
   });
 
