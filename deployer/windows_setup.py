@@ -1013,47 +1013,38 @@ class WindowsSetup:
             self.log.warn(f"Snapshot generation failed (non-fatal): {e}")
 
     def _lock_builtin_skills(self) -> None:
-        """Lock builtin skill directories to read-only for current user via NTFS ACLs.
+        """Lock builtin skill directories to read-only via NTFS deny-write ACL.
 
-        Sets: Administrators=Full, SYSTEM=Full, current user=ReadAndExecute.
-        Must run elevated (deployer always runs elevated).
+        Adds a deny-write ACE for Everyone (*S-1-1-0), which blocks all
+        non-admin writes while preserving existing read/execute permissions.
+        Administrators can still write because deny ACEs can be overridden
+        by taking ownership or by removing the deny entry.
         """
         builtin_skills_dir = self.node_dir / "node_modules" / "openclaw" / "skills"
         if not builtin_skills_dir.exists():
             self.log.warn("Builtin skills directory not found — skipping ACL lockdown")
             return
 
-        username = os.environ.get("USERNAME", "")
-        userdomain = os.environ.get("USERDOMAIN", "")
-        user_principal = f"{userdomain}\\{username}" if userdomain else username
-
-        if not username:
-            self.log.warn("Cannot determine current user — skipping ACL lockdown")
-            return
-
         try:
+            # Deny write/modify/delete for Everyone — read/execute still works
+            # (W)=Write (D)=Delete (DC)=Delete child (WDAC)=Write DAC
             result = subprocess.run(
                 [
                     "icacls", str(builtin_skills_dir),
-                    "/inheritance:r",
-                    "/grant:r", f"*S-1-5-18:(OI)(CI)F",        # SYSTEM
-                    "/grant:r", f"*S-1-5-32-544:(OI)(CI)F",    # Administrators
-                    "/grant:r", f"{user_principal}:(OI)(CI)RX", # Current user: read+execute
-                    "/T",                                        # Apply recursively
+                    "/deny", "*S-1-1-0:(OI)(CI)(W,D,DC,WDAC)",
+                    "/T",
                 ],
                 capture_output=True, text=True, timeout=60,
             )
             if result.returncode == 0:
-                self.log.success(f"Builtin skills locked (read-only for {user_principal})")
+                self.log.success("Builtin skills locked (deny-write for Everyone)")
 
-                # Register rollback — restore full control for user
-                def _rollback_acl(d=str(builtin_skills_dir), up=user_principal):
+                # Register rollback — remove the deny entry
+                def _rollback_acl(d=str(builtin_skills_dir)):
                     try:
                         subprocess.run(
-                            ["icacls", d, "/inheritance:r",
-                             "/grant:r", f"*S-1-5-18:(OI)(CI)F",
-                             "/grant:r", f"*S-1-5-32-544:(OI)(CI)F",
-                             "/grant:r", f"{up}:(OI)(CI)F",
+                            ["icacls", d,
+                             "/remove:d", "*S-1-1-0",
                              "/T"],
                             capture_output=True, timeout=60,
                         )
