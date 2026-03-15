@@ -1027,7 +1027,7 @@ class WindowsSetup:
         userdomain = os.environ.get("USERDOMAIN", "")
         user_principal = f"{userdomain}\\{username}" if userdomain else username
 
-        if not user_principal:
+        if not username:
             self.log.warn("Cannot determine current user — skipping ACL lockdown")
             return
 
