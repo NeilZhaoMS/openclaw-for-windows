@@ -6,7 +6,7 @@ import { GatewayManager } from "./gateway-manager";
 import { GatewayClient, type ChatEventPayload } from "./gateway-client";
 import { createTray, updateTrayMenu } from "./tray";
 import Store from "electron-store";
-import { verifySkillIntegrity, generateAndSignSnapshot, type IntegrityResult } from "./skill-integrity";
+import { verifySkillIntegrity, generateAndSignSnapshot, getSkillSourceDirs, type IntegrityResult } from "./skill-integrity";
 
 // Handle EPIPE errors on stdout/stderr (happens when parent terminal closes)
 process.on("uncaughtException", (err: NodeJS.ErrnoException) => {
@@ -55,6 +55,39 @@ let gatewayPort = 0;
 let gatewayToken = "";
 let gatewayStatus = "stopped";
 let pendingIntegrityResult: IntegrityResult | null = null;
+
+// ---------------------------------------------------------------------------
+// Skill file watcher — detects mid-session tampering
+// ---------------------------------------------------------------------------
+let skillWatchers: fs.FSWatcher[] = [];
+let watcherDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function startSkillFileWatcher(): void {
+  // Clean up any existing watchers
+  for (const w of skillWatchers) { try { w.close(); } catch {} }
+  skillWatchers = [];
+
+  for (const { baseDir } of getSkillSourceDirs()) {
+    if (!fs.existsSync(baseDir)) continue;
+    try {
+      const watcher = fs.watch(baseDir, { recursive: true }, () => {
+        // Debounce — multiple FS events fire for a single change
+        if (watcherDebounceTimer) clearTimeout(watcherDebounceTimer);
+        watcherDebounceTimer = setTimeout(() => {
+          console.log("Skill file change detected — running integrity check...");
+          const result = verifySkillIntegrity();
+          if (!result.valid && mainWindow) {
+            mainWindow.webContents.send("skills:integrity-alert", result);
+          }
+        }, 2000);
+      });
+      skillWatchers.push(watcher);
+      console.log(`Watching skill directory: ${baseDir}`);
+    } catch (err) {
+      console.warn(`Failed to watch ${baseDir}:`, err);
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -703,6 +736,9 @@ app.whenReady().then(async () => {
     console.log("Skill integrity check failed — changes detected");
     pendingIntegrityResult = integrityResult;
   }
+
+  // Watch skill directories for mid-session changes
+  startSkillFileWatcher();
 
   startGateway().catch((err) => {
     console.error("Failed to start gateway:", err);

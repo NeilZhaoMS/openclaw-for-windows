@@ -77,6 +77,7 @@ interface OpenClawAPI {
     pendingIntegrityResult(): Promise<IntegrityResult | null>;
     acceptIntegrityChanges(): Promise<void>;
     generateSnapshot(): Promise<void>;
+    onIntegrityAlert(callback: (result: IntegrityResult) => void): () => void;
   };
   chat: {
     isConnected(): Promise<boolean>;

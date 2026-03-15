@@ -95,7 +95,7 @@ function getStateDir(): string {
   return path.join(app.getPath("appData"), "openclaw");
 }
 
-function getSkillSourceDirs(): Array<{ source: string; baseDir: string }> {
+export function getSkillSourceDirs(): Array<{ source: string; baseDir: string }> {
   const homeDir = app.getPath("home");
   return [
     {
