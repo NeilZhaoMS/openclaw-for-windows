@@ -1,13 +1,12 @@
 /**
- * Elevated helper — temporarily unlocks builtin skill directory ACLs,
+ * Elevated helper — temporarily unlocks builtin skill files,
  * regenerates the integrity snapshot, then re-locks.
  *
  * Usage: node skill-acl-unlock.js --state-dir <dir> --action <unlock|lock|resnap>
  *
  * Must be run elevated (via UAC prompt from the desktop app).
  *
- * Protection model: deny-write ACE for Everyone (S-1-1-0).
- * Unlock = remove the deny entry.  Lock = re-add it.
+ * Protection model: read-only file attribute via attrib +R/-R.
  */
 const { execFileSync } = require("child_process");
 const fs = require("fs");
@@ -33,23 +32,19 @@ if (!fs.existsSync(builtinSkillsDir)) {
 }
 
 function unlock() {
-  // Remove the deny-write ACE for Everyone
-  execFileSync("icacls", [
-    builtinSkillsDir,
-    "/remove:d", "*S-1-1-0",
-    "/T",
-  ], { stdio: "inherit" });
-  console.log("Unlocked builtin skills (deny-write removed)");
+  // Remove read-only attribute from all files
+  execFileSync("attrib", ["-R", path.join(builtinSkillsDir, "*"), "/S", "/D"], {
+    stdio: "inherit",
+  });
+  console.log("Unlocked builtin skills (read-only attribute removed)");
 }
 
 function lock() {
-  // Add deny-write ACE for Everyone — blocks write/delete/modify
-  execFileSync("icacls", [
-    builtinSkillsDir,
-    "/deny", "*S-1-1-0:(OI)(CI)(W,D,DC,WDAC)",
-    "/T",
-  ], { stdio: "inherit" });
-  console.log("Locked builtin skills (deny-write for Everyone)");
+  // Set read-only attribute on all files
+  execFileSync("attrib", ["+R", path.join(builtinSkillsDir, "*"), "/S", "/D"], {
+    stdio: "inherit",
+  });
+  console.log("Locked builtin skills (read-only attribute set)");
 }
 
 function resnap() {
