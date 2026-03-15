@@ -19,28 +19,37 @@
       🚨 完整性清单本身已被篡改 — 签名验证失败
     </div>
 
-    <div v-if="integrityResult?.signatureValid" style="margin-bottom:12px; color:#666">
+    <div v-if="hasCriticalChanges" style="color:#ff3b30; margin-bottom:12px; font-weight:bold">
+      🔒 检测到内置技能被修改 — 这些文件受系统保护，不应被手动更改
+    </div>
+    <div v-else-if="integrityResult?.signatureValid" style="margin-bottom:12px; color:#666">
       以下技能文件自上次启动后发生了变化：
     </div>
 
     <div v-if="modifiedChanges.length" style="margin-bottom:12px">
       <div style="font-weight:bold; color:#ff9500; margin-bottom:4px">已修改 ({{ modifiedChanges.length }})</div>
       <div v-for="c in modifiedChanges" :key="c.skill + c.file" style="font-size:13px; color:#555; padding-left:12px">
-        · {{ c.source }}/{{ c.skill }}/{{ c.file }}
+        · <span v-if="c.severity === 'critical'" style="color:#ff3b30; font-weight:bold">[内置]</span>
+          <span v-else style="color:#999">[托管]</span>
+          {{ c.skill }}/{{ c.file }}
       </div>
     </div>
 
     <div v-if="addedChanges.length" style="margin-bottom:12px">
       <div style="font-weight:bold; color:#ff3b30; margin-bottom:4px">新增文件 ({{ addedChanges.length }})</div>
       <div v-for="c in addedChanges" :key="c.skill + c.file" style="font-size:13px; color:#555; padding-left:12px">
-        · {{ c.source }}/{{ c.skill }}/{{ c.file }}
+        · <span v-if="c.severity === 'critical'" style="color:#ff3b30; font-weight:bold">[内置]</span>
+          <span v-else style="color:#999">[托管]</span>
+          {{ c.skill }}/{{ c.file }}
       </div>
     </div>
 
     <div v-if="removedChanges.length" style="margin-bottom:12px">
       <div style="font-weight:bold; color:#ff9500; margin-bottom:4px">已删除 ({{ removedChanges.length }})</div>
       <div v-for="c in removedChanges" :key="c.skill + c.file" style="font-size:13px; color:#555; padding-left:12px">
-        · {{ c.source }}/{{ c.skill }}/{{ c.file }}
+        · <span v-if="c.severity === 'critical'" style="color:#ff3b30; font-weight:bold">[内置]</span>
+          <span v-else style="color:#999">[托管]</span>
+          {{ c.skill }}/{{ c.file }}
       </div>
     </div>
 
@@ -80,6 +89,9 @@ const addedChanges = computed(() =>
 );
 const removedChanges = computed(() =>
   integrityResult.value?.changes.filter(c => c.type === "removed") ?? []
+);
+const hasCriticalChanges = computed(() =>
+  integrityResult.value?.changes.some(c => c.severity === "critical") ?? false
 );
 
 async function trustIntegrityChanges() {

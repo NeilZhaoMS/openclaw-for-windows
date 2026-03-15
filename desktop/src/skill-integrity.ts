@@ -28,6 +28,7 @@ export interface IntegrityChange {
   source: string;
   file: string;
   type: "modified" | "added" | "removed";
+  severity: "critical" | "warning";
   expected?: string;
   actual?: string;
 }
@@ -335,6 +336,7 @@ export function verifySkillIntegrity(): IntegrityResult {
             source: sourceName,
             file: relPath,
             type: "removed",
+            severity: sourceName === "builtin" ? "critical" : "warning",
             expected: expectedHash,
           });
         } else {
@@ -345,6 +347,7 @@ export function verifySkillIntegrity(): IntegrityResult {
               source: sourceName,
               file: relPath,
               type: "modified",
+              severity: sourceName === "builtin" ? "critical" : "warning",
               expected: expectedHash,
               actual: actualHash,
             });
@@ -362,6 +365,7 @@ export function verifySkillIntegrity(): IntegrityResult {
               source: sourceName,
               file: relPath,
               type: "added",
+              severity: sourceName === "builtin" ? "critical" : "warning",
               actual: actualHash,
             });
           }
@@ -383,6 +387,7 @@ export function verifySkillIntegrity(): IntegrityResult {
               source: sourceName,
               file: relPath,
               type: "added",
+              severity: sourceName === "builtin" ? "critical" : "warning",
               actual: actualHash,
             });
           }
