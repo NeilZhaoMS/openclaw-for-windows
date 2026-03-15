@@ -7,6 +7,7 @@
  * Must be run elevated (via UAC prompt from the desktop app).
  */
 const { execFileSync } = require("child_process");
+const fs = require("fs");
 const path = require("path");
 const os = require("os");
 
@@ -23,6 +24,16 @@ const builtinSkillsDir = path.join(os.homedir(), ".openclaw-node", "node_modules
 const username = process.env.USERNAME || "";
 const userdomain = process.env.USERDOMAIN || "";
 const userPrincipal = userdomain ? `${userdomain}\\${username}` : username;
+
+if (!username) {
+  console.error("Cannot determine current user (USERNAME env var is empty)");
+  process.exit(2);
+}
+
+if (!fs.existsSync(builtinSkillsDir)) {
+  console.error("Builtin skills directory not found: " + builtinSkillsDir);
+  process.exit(2);
+}
 
 function unlock() {
   // Grant current user full control temporarily
@@ -50,12 +61,16 @@ function lock() {
 function resnap() {
   // Full cycle: unlock → regenerate snapshot → lock
   unlock();
-  const snapshotScript = path.join(__dirname, "generate-skill-snapshot.js");
-  execFileSync(process.execPath, [snapshotScript, "--state-dir", stateDir], {
-    stdio: "inherit",
-  });
-  console.log("Snapshot regenerated");
-  lock();
+  try {
+    const snapshotScript = path.join(__dirname, "generate-skill-snapshot.js");
+    execFileSync(process.execPath, [snapshotScript, "--state-dir", stateDir], {
+      stdio: "inherit",
+    });
+    console.log("Snapshot regenerated");
+  } finally {
+    // Always re-lock, even if snapshot generation fails
+    lock();
+  }
 }
 
 switch (action) {
