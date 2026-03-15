@@ -574,11 +574,10 @@ function registerIpcHandlers(): void {
         // Managed/workspace — no elevation needed
         generateAndSignSnapshot();
       }
+      pendingIntegrityResult = null;
     } catch (err) {
       console.error("Failed to accept integrity changes:", err);
       throw err;
-    } finally {
-      pendingIntegrityResult = null;
     }
   });
 
