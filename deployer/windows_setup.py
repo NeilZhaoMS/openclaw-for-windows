@@ -1556,32 +1556,29 @@ class WindowsSetup:
         env = self._get_env()
         cmd = self._find_openclaw_cmd()
 
-        # 1. Stop daemon
-        if cmd:
-            self.log.step("停止守护进程…")
+        # 1. Kill all OpenClaw/Node processes first (fast, reliable)
+        self.log.step("停止进程…")
+        for proc in ("MicroClawDesktop.exe", "OpenClaw.exe", "openclaw.exe"):
             try:
-                self._run(cmd + ["daemon", "stop"],
-                          capture_output=True, timeout=15, env=env)
-            except Exception:
-                pass
-
-        # 2. Stop gateway
-        if cmd:
-            self.log.step("停止网关服务…")
-            try:
-                self._run(cmd + ["gateway", "stop"],
-                          capture_output=True, timeout=15, env=env)
-            except Exception:
-                pass
-
-        # 3. Kill desktop clients (both MicroClaw and official OpenClaw)
-        self.log.step("关闭桌面客户端…")
-        for exe in ("MicroClawDesktop.exe", "OpenClaw.exe"):
-            try:
-                self._run(["taskkill", "/F", "/IM", exe],
+                self._run(["taskkill", "/F", "/IM", proc],
                           capture_output=True, timeout=10)
             except Exception:
                 pass
+
+        # 2. Stop daemon scheduled task
+        if cmd:
+            try:
+                self._run(cmd + ["daemon", "stop"],
+                          capture_output=True, timeout=10, env=env)
+            except Exception:
+                pass
+
+        # 3. Kill any remaining node processes spawned by openclaw
+        try:
+            self._run(["taskkill", "/F", "/IM", "node.exe", "/FI", f"MODULES eq openclaw"],
+                      capture_output=True, timeout=5)
+        except Exception:
+            pass
         time.sleep(1)
 
         # 4. openclaw uninstall --all --yes --non-interactive
