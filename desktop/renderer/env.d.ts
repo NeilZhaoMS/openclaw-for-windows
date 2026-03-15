@@ -37,6 +37,7 @@ interface IntegrityChange {
   source: string;
   file: string;
   type: "modified" | "added" | "removed";
+  severity: "critical" | "warning";
   expected?: string;
   actual?: string;
 }
