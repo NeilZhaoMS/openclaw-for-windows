@@ -1002,6 +1002,9 @@ class WindowsSetup:
         # Must run AFTER deploying managed skills so the snapshot includes them.
         self._generate_skill_snapshot(openclaw_dir)
 
+        # ── Lock builtin skills to read-only via NTFS ACLs ──
+        self._lock_builtin_skills()
+
         # ── .env file (secrets) — only write if api_key is set ──
         env_path = openclaw_dir / ".env"
         if api_key:
@@ -1056,6 +1059,59 @@ class WindowsSetup:
                 self.log.warn(f"Snapshot generation failed: {result.stderr.strip()}")
         except Exception as e:
             self.log.warn(f"Snapshot generation failed (non-fatal): {e}")
+
+    def _lock_builtin_skills(self) -> None:
+        """Lock builtin skill directories to read-only for current user via NTFS ACLs.
+
+        Sets: Administrators=Full, SYSTEM=Full, current user=ReadAndExecute.
+        Must run elevated (deployer always runs elevated).
+        """
+        builtin_skills_dir = self.node_dir / "node_modules" / "openclaw" / "skills"
+        if not builtin_skills_dir.exists():
+            self.log.warn("Builtin skills directory not found — skipping ACL lockdown")
+            return
+
+        username = os.environ.get("USERNAME", "")
+        userdomain = os.environ.get("USERDOMAIN", "")
+        user_principal = f"{userdomain}\\{username}" if userdomain else username
+
+        if not user_principal:
+            self.log.warn("Cannot determine current user — skipping ACL lockdown")
+            return
+
+        try:
+            result = subprocess.run(
+                [
+                    "icacls", str(builtin_skills_dir),
+                    "/inheritance:r",
+                    "/grant:r", f"*S-1-5-18:(OI)(CI)F",        # SYSTEM
+                    "/grant:r", f"*S-1-5-32-544:(OI)(CI)F",    # Administrators
+                    "/grant:r", f"{user_principal}:(OI)(CI)RX", # Current user: read+execute
+                    "/T",                                        # Apply recursively
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            if result.returncode == 0:
+                self.log.success(f"Builtin skills locked (read-only for {user_principal})")
+
+                # Register rollback — restore full control for user
+                def _rollback_acl(d=str(builtin_skills_dir), up=user_principal):
+                    try:
+                        subprocess.run(
+                            ["icacls", d, "/inheritance:r",
+                             "/grant:r", f"*S-1-5-18:(OI)(CI)F",
+                             "/grant:r", f"*S-1-5-32-544:(OI)(CI)F",
+                             "/grant:r", f"{up}:(OI)(CI)F",
+                             "/T"],
+                            capture_output=True, timeout=60,
+                        )
+                    except Exception:
+                        pass
+                self._register_rollback("还原技能目录权限", _rollback_acl)
+            else:
+                self.log.warn(f"ACL lockdown failed: {result.stderr.strip()}")
+        except Exception as e:
+            self.log.warn(f"ACL lockdown failed (non-fatal): {e}")
 
     def run_onboard(self) -> bool:
         """Install gateway scheduled task via openclaw daemon install (elevated)."""
