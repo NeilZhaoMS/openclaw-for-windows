@@ -2,13 +2,12 @@ import { app, BrowserWindow, ipcMain, Menu } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 import * as http from "http";
-import { ChildProcess, spawn } from "child_process";
+import { ChildProcess, spawn, execFile } from "child_process";
+import { promisify } from "util";
 import { GatewayClient, type ChatEventPayload } from "./gateway-client";
 import { createTray, updateTrayMenu } from "./tray";
 import Store from "electron-store";
 import { verifySkillIntegrity, generateAndSignSnapshot, getSkillSourceDirs, type IntegrityResult } from "./skill-integrity";
-import { execFile } from "child_process";
-import { promisify } from "util";
 const execFileAsync = promisify(execFile);
 
 // Disable GPU on RDP sessions / headless VMs where GPU DLLs are missing.
@@ -82,10 +81,13 @@ async function spawnElevatedAclHelper(action: "unlock" | "lock" | "resnap"): Pro
   const scriptPath = path.join(__dirname, "../scripts/skill-acl-unlock.js");
   const stateDir = getOpenClawStateDir();
 
+  // Escape single quotes for PowerShell single-quoted strings
+  const esc = (s: string) => s.replace(/'/g, "''");
+
   // Use PowerShell Start-Process -Verb RunAs to trigger UAC
   const psArgs = [
     "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-    `Start-Process -FilePath '${nodeExe}' -ArgumentList '${scriptPath}','--state-dir','${stateDir}','--action','${action}' -Verb RunAs -Wait`,
+    `Start-Process -FilePath '${esc(nodeExe)}' -ArgumentList '${esc(scriptPath)}','--state-dir','${esc(stateDir)}','--action','${action}' -Verb RunAs -Wait`,
   ];
 
   await execFileAsync("powershell.exe", psArgs, { timeout: 120_000 });
@@ -564,14 +566,20 @@ function registerIpcHandlers(): void {
     const result = pendingIntegrityResult ?? verifySkillIntegrity();
     const hasBuiltinChanges = result.changes.some(c => c.source === "builtin");
 
-    if (hasBuiltinChanges) {
-      // Builtin changes require elevation: unlock → resnap → lock
-      await spawnElevatedAclHelper("resnap");
-    } else {
-      // Managed/workspace — no elevation needed
-      generateAndSignSnapshot();
+    try {
+      if (hasBuiltinChanges) {
+        // Builtin changes require elevation: unlock → resnap → lock
+        await spawnElevatedAclHelper("resnap");
+      } else {
+        // Managed/workspace — no elevation needed
+        generateAndSignSnapshot();
+      }
+    } catch (err) {
+      console.error("Failed to accept integrity changes:", err);
+      throw err;
+    } finally {
+      pendingIntegrityResult = null;
     }
-    pendingIntegrityResult = null;
   });
 
   // --- Chat (WebSocket gateway protocol) ---
