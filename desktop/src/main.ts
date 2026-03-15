@@ -6,6 +6,7 @@ import { GatewayManager } from "./gateway-manager";
 import { GatewayClient, type ChatEventPayload } from "./gateway-client";
 import { createTray, updateTrayMenu } from "./tray";
 import Store from "electron-store";
+import { verifySkillIntegrity, generateAndSignSnapshot, type IntegrityResult } from "./skill-integrity";
 
 // Handle EPIPE errors on stdout/stderr (happens when parent terminal closes)
 process.on("uncaughtException", (err: NodeJS.ErrnoException) => {
@@ -53,6 +54,7 @@ let gwClient: GatewayClient | null = null;
 let gatewayPort = 0;
 let gatewayToken = "";
 let gatewayStatus = "stopped";
+let pendingIntegrityResult: IntegrityResult | null = null;
 
 // ---------------------------------------------------------------------------
 // Path helpers
@@ -402,6 +404,23 @@ function registerIpcHandlers(): void {
     }
   );
 
+  ipcMain.handle("skills:integrity-check", (): IntegrityResult => {
+    return verifySkillIntegrity();
+  });
+
+  ipcMain.handle("skills:generate-snapshot", () => {
+    generateAndSignSnapshot();
+  });
+
+  ipcMain.handle("skills:pending-integrity-result", (): IntegrityResult | null => {
+    return pendingIntegrityResult;
+  });
+
+  ipcMain.handle("skills:accept-integrity-changes", () => {
+    generateAndSignSnapshot();
+    pendingIntegrityResult = null;
+  });
+
   // --- Chat (WebSocket gateway protocol) ---
   ipcMain.handle("chat:send-message", async (_event, params: { sessionKey: string; message: string }) => {
     if (!gwClient?.connected) throw new Error("Gateway not connected");
@@ -674,6 +693,16 @@ app.whenReady().then(async () => {
   }
 
   // Start the gateway in the background
+  // Skill integrity check — generate baseline on first launch, verify on subsequent
+  const integrityResult = verifySkillIntegrity();
+  if (!integrityResult.snapshotExists) {
+    console.log("No skill integrity snapshot found — generating baseline...");
+    generateAndSignSnapshot();
+  } else if (!integrityResult.valid) {
+    console.log("Skill integrity check failed — changes detected");
+    pendingIntegrityResult = integrityResult;
+  }
+
   startGateway().catch((err) => {
     console.error("Failed to start gateway:", err);
   });
