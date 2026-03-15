@@ -5,6 +5,9 @@
  * Usage: node skill-acl-unlock.js --state-dir <dir> --action <unlock|lock|resnap>
  *
  * Must be run elevated (via UAC prompt from the desktop app).
+ *
+ * Protection model: deny-write ACE for Everyone (S-1-1-0).
+ * Unlock = remove the deny entry.  Lock = re-add it.
  */
 const { execFileSync } = require("child_process");
 const fs = require("fs");
@@ -12,8 +15,10 @@ const path = require("path");
 const os = require("os");
 
 const args = process.argv.slice(2);
-const stateDir = args[args.indexOf("--state-dir") + 1];
-const action = args[args.indexOf("--action") + 1];
+const stateDirIdx = args.indexOf("--state-dir");
+const actionIdx = args.indexOf("--action");
+const stateDir = stateDirIdx !== -1 ? args[stateDirIdx + 1] : undefined;
+const action = actionIdx !== -1 ? args[actionIdx + 1] : undefined;
 
 if (!stateDir || !action) {
   console.error("Usage: node skill-acl-unlock.js --state-dir <dir> --action <unlock|lock|resnap>");
@@ -21,14 +26,6 @@ if (!stateDir || !action) {
 }
 
 const builtinSkillsDir = path.join(os.homedir(), ".openclaw-node", "node_modules", "openclaw", "skills");
-const username = process.env.USERNAME || "";
-const userdomain = process.env.USERDOMAIN || "";
-const userPrincipal = userdomain ? `${userdomain}\\${username}` : username;
-
-if (!username) {
-  console.error("Cannot determine current user (USERNAME env var is empty)");
-  process.exit(2);
-}
 
 if (!fs.existsSync(builtinSkillsDir)) {
   console.error("Builtin skills directory not found: " + builtinSkillsDir);
@@ -36,26 +33,23 @@ if (!fs.existsSync(builtinSkillsDir)) {
 }
 
 function unlock() {
-  // Grant current user full control temporarily
+  // Remove the deny-write ACE for Everyone
   execFileSync("icacls", [
     builtinSkillsDir,
-    "/grant:r", `${userPrincipal}:(OI)(CI)F`,
+    "/remove:d", "*S-1-1-0",
     "/T",
   ], { stdio: "inherit" });
-  console.log("Unlocked builtin skills for " + userPrincipal);
+  console.log("Unlocked builtin skills (deny-write removed)");
 }
 
 function lock() {
-  // Reset to read-only for current user
+  // Add deny-write ACE for Everyone — blocks write/delete/modify
   execFileSync("icacls", [
     builtinSkillsDir,
-    "/inheritance:r",
-    "/grant:r", "*S-1-5-18:(OI)(CI)F",
-    "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
-    "/grant:r", `${userPrincipal}:(OI)(CI)RX`,
+    "/deny", "*S-1-1-0:(OI)(CI)(W,D,DC,WDAC)",
     "/T",
   ], { stdio: "inherit" });
-  console.log("Locked builtin skills (read-only for " + userPrincipal + ")");
+  console.log("Locked builtin skills (deny-write for Everyone)");
 }
 
 function resnap() {
