@@ -1016,66 +1016,59 @@ class WindowsSetup:
             self.log.warn(f"Snapshot generation failed (non-fatal): {e}")
 
     def _unlock_builtin_skills(self) -> None:
-        """Remove deny-write ACL from builtin skills directory.
+        """Remove read-only attribute from builtin skills directory.
 
         Called before npm install (to allow updates) and before uninstall
-        (to allow deletion). Safe to call when no deny entry exists.
+        (to allow deletion). Safe to call when not locked.
         """
         builtin_skills_dir = self.node_dir / "node_modules" / "openclaw" / "skills"
         if not builtin_skills_dir.exists():
             return
         try:
             subprocess.run(
-                ["icacls", str(builtin_skills_dir),
-                 "/remove:d", "*S-1-1-0", "/T"],
+                ["attrib", "-R", str(builtin_skills_dir / "*"), "/S", "/D"],
                 capture_output=True, timeout=30,
             )
         except Exception:
             pass
 
     def _lock_builtin_skills(self) -> None:
-        """Lock builtin skill directories to read-only via NTFS deny-write ACL.
+        """Lock builtin skill files to read-only via file attributes.
 
-        Adds a deny-write ACE for Everyone (*S-1-1-0), which blocks all
-        non-admin writes while preserving existing read/execute permissions.
-        Administrators can still write because deny ACEs can be overridden
-        by taking ownership or by removing the deny entry.
+        Sets the read-only attribute on every file in the builtin skills
+        directory. This prevents casual modification while still allowing
+        read/execute access for all users. Administrators can clear the
+        attribute to make changes.
         """
         builtin_skills_dir = self.node_dir / "node_modules" / "openclaw" / "skills"
         if not builtin_skills_dir.exists():
-            self.log.warn("Builtin skills directory not found — skipping ACL lockdown")
+            self.log.warn("Builtin skills directory not found — skipping lockdown")
             return
 
         try:
-            # Deny write/modify/delete for Everyone — read/execute still works
-            # (W)=Write (D)=Delete (DC)=Delete child (WDAC)=Write DAC
+            # attrib +R /S sets read-only on all files recursively
+            # /D applies to directories too
             result = subprocess.run(
-                [
-                    "icacls", str(builtin_skills_dir),
-                    "/deny", "*S-1-1-0:(OI)(CI)(W,D,DC,WDAC)",
-                    "/T",
-                ],
+                ["attrib", "+R", str(builtin_skills_dir / "*"), "/S", "/D"],
                 capture_output=True, text=True, timeout=60,
             )
             if result.returncode == 0:
-                self.log.success("Builtin skills locked (deny-write for Everyone)")
+                self.log.success("Builtin skills locked (read-only attribute)")
 
-                # Register rollback — remove the deny entry
-                def _rollback_acl(d=str(builtin_skills_dir)):
+                # Register rollback — remove read-only attribute
+                def _rollback_attr(d=str(builtin_skills_dir)):
                     try:
                         subprocess.run(
-                            ["icacls", d,
-                             "/remove:d", "*S-1-1-0",
-                             "/T"],
+                            ["attrib", "-R", d + "\\*", "/S", "/D"],
                             capture_output=True, timeout=60,
                         )
                     except Exception:
                         pass
-                self._register_rollback("还原技能目录权限", _rollback_acl)
+                self._register_rollback("还原技能目录权限", _rollback_attr)
             else:
-                self.log.warn(f"ACL lockdown failed: {result.stderr.strip()}")
+                self.log.warn(f"Lockdown failed: {result.stderr.strip()}")
         except Exception as e:
-            self.log.warn(f"ACL lockdown failed (non-fatal): {e}")
+            self.log.warn(f"Lockdown failed (non-fatal): {e}")
 
     def run_onboard(self) -> bool:
         """Install gateway scheduled task via openclaw daemon install (elevated)."""
