@@ -1679,9 +1679,22 @@ class WindowsSetup:
         node_dir = self.node_dir
         if node_dir.exists():
             self._remove_from_system_path(str(node_dir))
-            # Remove deny-write ACL from builtin skills before deleting
-            self._unlock_builtin_skills()
-            shutil.rmtree(node_dir, ignore_errors=True)
+            # Clear read-only attributes from entire tree so rmtree can delete
+            try:
+                subprocess.run(
+                    ["attrib", "-R", str(node_dir / "*"), "/S", "/D"],
+                    capture_output=True, timeout=30,
+                )
+            except Exception:
+                pass
+            # Use onerror handler to force-clear read-only on individual files
+            def _on_rm_error(func, fpath, _exc_info):
+                try:
+                    os.chmod(fpath, 0o777)
+                    func(fpath)
+                except Exception:
+                    pass
+            shutil.rmtree(node_dir, onerror=_on_rm_error)
             self.log.info(f"  已删除 {node_dir}")
 
         # 8. Remove official OpenClaw desktop app if present
