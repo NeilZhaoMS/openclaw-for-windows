@@ -827,8 +827,19 @@ app.whenReady().then(async () => {
     console.log("No skill integrity snapshot found — generating baseline (installer may not have run)...");
     generateAndSignSnapshot();
   } else if (!integrityResult.valid) {
-    console.log("Skill integrity check failed — changes detected");
-    pendingIntegrityResult = integrityResult;
+    // If all changes are "removed" (none modified/added), the snapshot is
+    // stale (e.g., generated during install with a different skill set).
+    // Auto-regenerate instead of showing a false tampering alert.
+    const hasModifiedOrAdded = integrityResult.changes.some(
+      c => c.type === "modified" || c.type === "added"
+    );
+    if (!hasModifiedOrAdded && integrityResult.changes.length > 0) {
+      console.log("Snapshot is stale (only removed files) — regenerating baseline...");
+      generateAndSignSnapshot();
+    } else {
+      console.log("Skill integrity check failed — changes detected");
+      pendingIntegrityResult = integrityResult;
+    }
   }
 
   // Load the Vue renderer UI
