@@ -654,6 +654,9 @@ class WindowsSetup:
             self.log.error("npm not found — install Node.js first")
             return False
 
+        # Remove deny-write ACL from previous install so npm can update files
+        self._unlock_builtin_skills()
+
         try:
             env = self._get_env()
             # Skip llama.cpp binary download (avoids build failures on Windows)
@@ -1011,6 +1014,24 @@ class WindowsSetup:
                 self.log.warn(f"Snapshot generation failed: {result.stderr.strip()}")
         except Exception as e:
             self.log.warn(f"Snapshot generation failed (non-fatal): {e}")
+
+    def _unlock_builtin_skills(self) -> None:
+        """Remove deny-write ACL from builtin skills directory.
+
+        Called before npm install (to allow updates) and before uninstall
+        (to allow deletion). Safe to call when no deny entry exists.
+        """
+        builtin_skills_dir = self.node_dir / "node_modules" / "openclaw" / "skills"
+        if not builtin_skills_dir.exists():
+            return
+        try:
+            subprocess.run(
+                ["icacls", str(builtin_skills_dir),
+                 "/remove:d", "*S-1-1-0", "/T"],
+                capture_output=True, timeout=30,
+            )
+        except Exception:
+            pass
 
     def _lock_builtin_skills(self) -> None:
         """Lock builtin skill directories to read-only via NTFS deny-write ACL.
@@ -1621,16 +1642,7 @@ class WindowsSetup:
         if node_dir.exists():
             self._remove_from_system_path(str(node_dir))
             # Remove deny-write ACL from builtin skills before deleting
-            builtin_skills_dir = node_dir / "node_modules" / "openclaw" / "skills"
-            if builtin_skills_dir.exists():
-                try:
-                    subprocess.run(
-                        ["icacls", str(builtin_skills_dir),
-                         "/remove:d", "*S-1-1-0", "/T"],
-                        capture_output=True, timeout=30,
-                    )
-                except Exception:
-                    pass
+            self._unlock_builtin_skills()
             shutil.rmtree(node_dir, ignore_errors=True)
             self.log.info(f"  已删除 {node_dir}")
 
