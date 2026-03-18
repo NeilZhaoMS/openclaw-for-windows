@@ -270,7 +270,8 @@ class DeployerApp(tk.Tk):
         # Show installed status
         from deployer.windows_setup import WindowsSetup
         if WindowsSetup.is_sandboxie_installed():
-            self._sandboxie_var.set(False)
+            # Already installed — keep checked so shortcut uses Sandboxie
+            self._sandboxie_var.set(True)
             tk.Label(sandbox_row, text="(已安装)", font=("Segoe UI", 9),
                      bg=BG, fg=SUCCESS).pack(side="left", padx=(4, 0))
 
@@ -413,6 +414,7 @@ class DeployerApp(tk.Tk):
                 if install_dir:
                     os.environ["OPENCLAW_NODE_DIR"] = install_dir
                 ws = WindowsSetup(self.config, self.logger)
+                ws.sandboxie_enabled = self._sandboxie_var.get()
                 ws.create_desktop_shortcut()
             except Exception:
                 pass
