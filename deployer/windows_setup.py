@@ -71,6 +71,7 @@ class WindowsSetup:
         self._node_bin: Path | None = None
         self._git_bin: str | None = None  # path to git bin directory
         self._rollback_actions: list[tuple[str, Callable]] = []
+        self.sandboxie_enabled = False  # Set by installer UI
 
         # Select mirror based on npm.registry config
         registry = config.get("npm.registry", "")
@@ -1494,15 +1495,18 @@ class WindowsSetup:
     def create_desktop_shortcut(self) -> bool:
         """Create a desktop shortcut for the MicroClawDesktop client.
 
-        If the Electron client is installed, create a .lnk pointing to it.
-        Otherwise, fall back to a .url shortcut opening the gateway dashboard.
+        If Sandboxie is installed and enabled, the shortcut launches
+        MicroClaw inside the sandbox automatically.
+        Otherwise, creates a direct shortcut to the Electron app.
         """
         self.log.step("Creating desktop shortcut…")
 
         desktop = self._get_desktop_path()
         desktop_exe = self._find_desktop_exe()
 
-        if desktop_exe:
+        if desktop_exe and self.sandboxie_enabled and self.is_sandboxie_installed():
+            return self._create_sandboxed_lnk_shortcut(desktop, desktop_exe)
+        elif desktop_exe:
             return self._create_lnk_shortcut(desktop, desktop_exe)
         else:
             self.log.info("桌面客户端未安装，创建浏览器快捷方式作为备选")
@@ -1613,6 +1617,240 @@ class WindowsSetup:
             return True
         except Exception as e:
             self.log.warn(f"Could not create desktop shortcut: {e}")
+            return True  # Non-fatal
+
+    # ────────────────────── Sandboxie ──────────────────────
+
+    @staticmethod
+    def is_sandboxie_installed() -> bool:
+        """Check if Sandboxie-Plus is already installed."""
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        return Path(program_files, "Sandboxie-Plus", "SandMan.exe").exists()
+
+    def install_sandboxie(self) -> bool:
+        """Install Sandboxie-Plus silently from the bundled installer."""
+        if self.is_sandboxie_installed():
+            self.log.info("Sandboxie-Plus 已安装，跳过")
+            return True
+
+        installer_path = self._find_bundled_sandboxie()
+        if not installer_path:
+            self.log.error("未找到 Sandboxie-Plus 安装包")
+            return False
+
+        self.log.step("正在安装 Sandboxie-Plus…")
+        try:
+            # Sandboxie-Plus uses Inno Setup / standard installer conventions
+            # Try /VERYSILENT first (Inno Setup), fall back to /S (NSIS)
+            result = subprocess.run(
+                [str(installer_path), "/VERYSILENT", "/SUPPRESSMSGBOXES",
+                 "/NORESTART", "/SP-"],
+                capture_output=True, text=True, timeout=120,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            if result.returncode != 0:
+                self.log.warn(f"Sandboxie 安装返回代码 {result.returncode}，尝试备用参数…")
+                result = subprocess.run(
+                    [str(installer_path), "/S"],
+                    capture_output=True, text=True, timeout=120,
+                    creationflags=_CREATE_NO_WINDOW,
+                )
+
+            if self.is_sandboxie_installed():
+                self.log.success("Sandboxie-Plus 安装成功")
+                return True
+            else:
+                self.log.error("Sandboxie-Plus 安装后未检测到，可能需要手动安装")
+                return False
+        except subprocess.TimeoutExpired:
+            self.log.error("Sandboxie-Plus 安装超时")
+            return False
+        except Exception as e:
+            self.log.error(f"Sandboxie-Plus 安装失败: {e}")
+            return False
+
+    def configure_sandboxie_for_microclaw(self) -> bool:
+        """Create a Sandboxie sandbox configured for MicroClaw."""
+        if not self.is_sandboxie_installed():
+            self.log.warn("Sandboxie 未安装，跳过沙箱配置")
+            return True
+
+        self.log.step("为 MicroClaw 配置 Sandboxie 沙箱…")
+
+        # Check if sandbox already exists
+        ini_path = Path(r"C:\Windows\Sandboxie.ini")
+        if ini_path.exists():
+            try:
+                content = ini_path.read_text(encoding="utf-8-sig")
+                if "[MicroClaw]" in content:
+                    self.log.info("沙箱 'MicroClaw' 已存在，跳过配置")
+                    return True
+            except Exception:
+                pass
+
+        # Use SbieIni.exe to safely modify config through SbieSvc service
+        # This avoids file locking issues with direct file writes
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        sbie_ini_exe = Path(program_files, "Sandboxie-Plus", "SbieIni.exe")
+
+        if sbie_ini_exe.exists():
+            return self._configure_sandbox_via_sbie_ini(sbie_ini_exe)
+
+        # Fallback: try direct file write
+        return self._configure_sandbox_direct(ini_path)
+
+    def _run_sbie_ini(self, sbie_ini_exe: Path, *args: str) -> bool:
+        """Run a single SbieIni.exe command."""
+        try:
+            r = subprocess.run(
+                [str(sbie_ini_exe)] + list(args),
+                capture_output=True, text=True, timeout=10,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            return r.returncode == 0
+        except Exception:
+            return False
+
+    def _configure_sandbox_via_sbie_ini(self, sbie_ini_exe: Path) -> bool:
+        """Configure sandbox using SbieIni.exe (communicates with SbieSvc)."""
+        box = "MicroClaw"
+        desktop_exe = str(DEFAULT_DESKTOP_DIR / "MicroClawDesktop.exe")
+        node_dir = str(self.node_dir)
+        openclaw_dir = str(Path.home() / ".openclaw")
+
+        settings = [
+            ("set", box, "Enabled", "y"),
+            ("set", box, "AutoRecover", "y"),
+            ("set", box, "BlockNetworkFiles", "n"),
+            ("set", box, "ConfigLevel", "10"),
+            ("append", box, "RecoverFolder", "%Desktop%"),
+            ("append", box, "OpenFilePath", desktop_exe),
+            ("append", box, "OpenFilePath", node_dir),
+            ("append", box, "OpenFilePath", openclaw_dir),
+        ]
+
+        all_ok = True
+        for cmd, section, key, val in settings:
+            if not self._run_sbie_ini(sbie_ini_exe, cmd, section, key, val):
+                self.log.warn(f"SbieIni {cmd} {section}/{key} 失败")
+                all_ok = False
+
+        if all_ok:
+            self.log.success("已通过 SbieIni.exe 创建沙箱 'MicroClaw'")
+        else:
+            self.log.warn("部分沙箱配置失败，但不影响基本功能")
+        return True  # Non-fatal even if partial
+
+    def _configure_sandbox_direct(self, ini_path: Path) -> bool:
+        """Fallback: write sandbox config directly to Sandboxie.ini."""
+        sandbox_config = """\n[MicroClaw]\nEnabled=y\nAutoRecover=y\nBlockNetworkFiles=n\nConfigLevel=10\nRecoverFolder=%Desktop%\n"""
+        try:
+            if ini_path.exists():
+                content = ini_path.read_text(encoding="utf-8-sig")
+                content = content.rstrip() + "\n" + sandbox_config.strip() + "\n"
+                ini_path.write_text(content, encoding="utf-8")
+            else:
+                ini_path.write_text(sandbox_config.strip() + "\n", encoding="utf-8")
+            self.log.success("已直接写入沙箱配置")
+            return True
+        except PermissionError:
+            self.log.warn("无法写入 Sandboxie 配置文件（权限不足）")
+            return self._create_sandbox_via_start()
+        except Exception as e:
+            self.log.warn(f"沙箱配置失败: {e}")
+            return True
+
+    def _create_sandbox_via_start(self) -> bool:
+        """Create sandbox by running Start.exe which auto-creates the box."""
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        start_exe = Path(program_files, "Sandboxie-Plus", "Start.exe")
+        if not start_exe.exists():
+            return True
+        try:
+            # /box:MicroClaw /hide_window /silent — creates the sandbox entry if it doesn't exist
+            subprocess.run(
+                [str(start_exe), "/box:MicroClaw", "/silent", "cmd.exe", "/C", "exit"],
+                capture_output=True, timeout=15,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            self.log.info("已通过 Start.exe 初始化沙箱")
+            return True
+        except Exception:
+            return True  # Non-fatal
+
+    def _find_bundled_sandboxie(self) -> Path | None:
+        """Find the Sandboxie installer bundled with this installer."""
+        import sys
+        candidates = []
+        if getattr(sys, 'frozen', False):
+            candidates.append(Path(sys._MEIPASS) / "Sandboxie-Plus-x64-v1.17.2.exe")
+            candidates.append(Path(sys.executable).parent / "Sandboxie-Plus-x64-v1.17.2.exe")
+        # Development: look in Downloads
+        candidates.append(Path.home() / "Downloads" / "Sandboxie-Plus-x64-v1.17.2.exe")
+        # Also search for any Sandboxie installer
+        candidates.append(Path(__file__).parent.parent / "Sandboxie-Plus-x64-v1.17.2.exe")
+
+        for p in candidates:
+            if p.exists():
+                return p
+        return None
+
+    def _create_sandboxed_lnk_shortcut(self, desktop: Path, desktop_exe: Path) -> bool:
+        """Create the main desktop shortcut that launches MicroClaw via Sandboxie."""
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        start_exe = Path(program_files, "Sandboxie-Plus", "Start.exe")
+        if not start_exe.exists():
+            self.log.warn("Sandboxie Start.exe 未找到，创建普通快捷方式")
+            return self._create_lnk_shortcut(desktop, desktop_exe)
+
+        shortcut_path = desktop / "MicroClawDesktop.lnk"
+        # Clean stale shortcuts
+        for stale in ("OpenClaw.url", "OpenClaw.lnk", "MicroClaw (Sandboxed).lnk"):
+            (desktop / stale).unlink(missing_ok=True)
+
+        try:
+            ico_path = self._resolve_icon()
+
+            # Launch via: Start.exe /box:MicroClaw "path\to\MicroClawDesktop.exe"
+            # Use single-quoted PowerShell strings to avoid escaping issues
+            args_val = f'/box:MicroClaw "{desktop_exe}"'
+
+            ps_script = (
+                f"$ws = New-Object -ComObject WScript.Shell;"
+                f"$s = $ws.CreateShortcut('{shortcut_path}');"
+                f"$s.TargetPath = '{start_exe}';"
+                f"$s.Arguments = '{args_val}';"
+                f"$s.WorkingDirectory = '{desktop_exe.parent}';"
+                f"$s.Description = 'MicroClaw (Sandboxie)';"
+            )
+            if ico_path:
+                ps_script += f"$s.IconLocation = '{ico_path},0';"
+            ps_script += "$s.Save()"
+
+            import base64
+            encoded = base64.b64encode(
+                ps_script.encode("utf-16-le")
+            ).decode("ascii")
+            self._run(
+                ["powershell", "-NoProfile", "-EncodedCommand", encoded],
+                capture_output=True, timeout=15,
+            )
+
+            if shortcut_path.exists():
+                self.log.success(f"沙箱快捷方式已创建: {shortcut_path}")
+                def _rollback_shortcut(p=str(shortcut_path)):
+                    try:
+                        Path(p).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                self._register_rollback("删除桌面快捷方式", _rollback_shortcut)
+                return True
+
+            self.log.warn("沙箱快捷方式创建失败，回退至普通快捷方式")
+            return self._create_lnk_shortcut(desktop, desktop_exe)
+        except Exception as e:
+            self.log.warn(f"沙箱快捷方式创建失败 ({e})，回退至普通快捷方式")
+            return self._create_lnk_shortcut(desktop, desktop_exe)
             return True  # Non-fatal
 
     # ────────────────────── Uninstall ──────────────────────

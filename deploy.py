@@ -38,7 +38,7 @@ BTN_CANCEL   = "#e0e0e0"
 BORDER       = "#e0e0e0"
 
 WIN_WIDTH  = 680
-WIN_HEIGHT = 500
+WIN_HEIGHT = 600
 SIDEBAR_W  = 180
 
 
@@ -250,6 +250,32 @@ class DeployerApp(tk.Tk):
         self._skill_status = tk.Label(
             skill_row, text="使用默认认证技能", font=("Segoe UI", 9), bg=BG, fg=FG_DIM)
         self._skill_status.pack(side="left", padx=(12, 0))
+
+        # Sandboxie option
+        sandbox_frame = tk.LabelFrame(p1, text=" 安全沙箱 ", font=("Segoe UI", 10),
+                                       bg=BG, fg=FG, bd=1, relief="groove", padx=12, pady=8)
+        sandbox_frame.pack(fill="x", padx=24, pady=(0, 12))
+
+        self._sandboxie_var = tk.BooleanVar(value=True)
+        sandbox_row = tk.Frame(sandbox_frame, bg=BG)
+        sandbox_row.pack(fill="x")
+
+        self._sandboxie_check = tk.Checkbutton(
+            sandbox_row, text="安装 Sandboxie-Plus 并配置沙箱",
+            variable=self._sandboxie_var, bg=BG, fg=FG,
+            activebackground=BG, activeforeground=FG,
+            font=("Segoe UI", 10), selectcolor=BG_CARD, cursor="hand2")
+        self._sandboxie_check.pack(side="left")
+
+        # Show installed status
+        from deployer.windows_setup import WindowsSetup
+        if WindowsSetup.is_sandboxie_installed():
+            self._sandboxie_var.set(False)
+            tk.Label(sandbox_row, text="(已安装)", font=("Segoe UI", 9),
+                     bg=BG, fg=SUCCESS).pack(side="left", padx=(4, 0))
+
+        tk.Label(sandbox_frame, text="在隔离沙箱中运行 MicroClaw，限制访问范围，提升安全性",
+                 font=("Segoe UI", 8), bg=BG, fg=FG_DIM, anchor="w").pack(fill="x", pady=(4, 0))
 
         self._pages.append(p1)
 
@@ -484,6 +510,10 @@ class DeployerApp(tk.Tk):
 
         ws = WindowsSetup(self.config, log)
 
+        # Tell WindowsSetup whether Sandboxie mode is enabled
+        install_sandboxie = self._sandboxie_var.get()
+        ws.sandboxie_enabled = install_sandboxie
+
         steps = [
             (5,  "检查 Git…",           ws.ensure_git),
             (15, "检查 Node.js…",       ws.check_node_windows),
@@ -496,6 +526,17 @@ class DeployerApp(tk.Tk):
             (85, "安装桌面客户端…",     ws.install_desktop_client),
             (97, "验证安装…",           self._verify),
         ]
+
+        # Conditionally add Sandboxie installation steps (before shortcut creation)
+        if install_sandboxie:
+            steps.extend([
+                (78, "安装 Sandboxie-Plus…",     ws.install_sandboxie),
+                (84, "配置安全沙箱…",           ws.configure_sandboxie_for_microclaw),
+            ])
+
+        # Shortcut creation comes after Sandboxie so it can detect Sandboxie
+        steps.append((90, "创建桌面快捷方式…",   ws.create_desktop_shortcut))
+        steps.append((97, "验证安装…", self._verify))
 
         # Pre-flight
         try:
@@ -539,13 +580,17 @@ class DeployerApp(tk.Tk):
                     node_ok = bool(result)
                     continue
 
-                if not result and fn not in (ws.check_node_windows, ws.run_onboard):
+                if not result and fn not in (ws.check_node_windows, ws.run_onboard,
+                                              ws.install_sandboxie,
+                                              ws.configure_sandboxie_for_microclaw):
                     self._finish_fail(label.replace("正在", "").replace("…", "") + " 失败")
                     self._running = False
                     return
             except Exception as e:
                 log.error(f"{label} exception: {e}")
-                if fn not in (ws.check_node_windows, ws.run_onboard):
+                if fn not in (ws.check_node_windows, ws.run_onboard,
+                              ws.install_sandboxie,
+                              ws.configure_sandboxie_for_microclaw):
                     self._finish_fail(label.replace("正在", "").replace("…", "") + " 失败")
                     self._running = False
                     return
@@ -558,7 +603,10 @@ class DeployerApp(tk.Tk):
             self._set_progress(100, "安装完成！")
             self._complete_icon.config(text="✓", fg=SUCCESS)
             self._complete_title.config(text="安装完成！", fg=FG)
-            self._complete_msg.config(text="MicroClaw 已成功安装到您的电脑。")
+            msg = "MicroClaw 已成功安装到您的电脑。"
+            if self._sandboxie_var.get() and WindowsSetup.is_sandboxie_installed():
+                msg += "\n\n桌面已创建「MicroClaw (Sandboxed)」快捷方式，\n可在沙箱中安全运行。"
+            self._complete_msg.config(text=msg)
             self._shortcut_check.pack(pady=(12, 0))
             self._show_page(3)
         self.after(0, _do)
