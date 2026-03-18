@@ -881,10 +881,10 @@ class WindowsSetup:
     # ────────────────────── Configure + Gateway ──────────────────────
 
     def write_config(self) -> bool:
-        """Write ~/.openclaw/openclaw.json with LiteLLM proxy as custom provider.
+        """Write ~/.openclaw/openclaw.json with custom model provider.
 
         Uses models.providers with openai-completions API type so OpenClaw
-        routes through the LiteLLM proxy instead of direct Anthropic API.
+        routes through the configured endpoint instead of direct Anthropic API.
         Also migrates any legacy config keys.
         """
         self.log.step("Writing OpenClaw configuration…")
@@ -898,7 +898,7 @@ class WindowsSetup:
 
         # Extract bare model id (strip provider prefix if present)
         bare_model = model_name.split("/")[-1] if "/" in model_name else model_name
-        provider_model = f"litellm/{bare_model}"
+        provider_model = f"custom/{bare_model}"
 
         openclaw_dir = Path.home() / ".openclaw"
         openclaw_dir.mkdir(parents=True, exist_ok=True)
@@ -959,9 +959,9 @@ class WindowsSetup:
             existing["models"] = {
                 "mode": "merge",
                 "providers": {
-                    "litellm": {
+                    "custom": {
                         "baseUrl": api_url,
-                        "apiKey": "${LITELLM_API_KEY}",
+                        "apiKey": "${OPENCLAW_MODEL_API_KEY}",
                         "api": "openai-completions",
                         "models": [
                             {
@@ -1044,7 +1044,7 @@ class WindowsSetup:
             self.log.success(f"Config written to {config_path}")
             if api_key and base_url:
                 self.log.info(f"  Model: {provider_model}")
-                self.log.info(f"  Provider: litellm → {api_url}")
+                self.log.info(f"  Provider: custom → {api_url}")
                 self.log.info(f"  API type: openai-completions")
             else:
                 self.log.info("  Model provider not configured — configure later in desktop app")
@@ -1086,7 +1086,7 @@ class WindowsSetup:
         if api_key:
             try:
                 env_path.write_text(
-                    f"LITELLM_API_KEY={api_key}\n",
+                    f"OPENCLAW_MODEL_API_KEY={api_key}\n",
                     encoding="utf-8",
                 )
                 self.log.success(f"Environment written to {env_path}")
@@ -1147,7 +1147,7 @@ class WindowsSetup:
         env = self._get_env()
         api_key = self.cfg.get("model.api_key", "")
         if api_key:
-            env["LITELLM_API_KEY"] = api_key
+            env["OPENCLAW_MODEL_API_KEY"] = api_key
 
         # Always elevate — schtasks create requires admin
         # Remove + install are combined into one elevated script to avoid double UAC prompt
@@ -1165,7 +1165,7 @@ class WindowsSetup:
                 "",
             ]
             if api_key:
-                lines.append(f'$env:LITELLM_API_KEY = "{api_key}"')
+                lines.append(f'$env:OPENCLAW_MODEL_API_KEY = "{api_key}"')
             lines += [
                 f'& "{openclaw_path}" daemon install',
                 '',
@@ -1256,7 +1256,7 @@ class WindowsSetup:
         env = self._get_env()
         api_key = self.cfg.get("model.api_key", "")
         if api_key:
-            env["LITELLM_API_KEY"] = api_key
+            env["OPENCLAW_MODEL_API_KEY"] = api_key
 
         port = self.cfg.get("gateway.port", 18789)
 

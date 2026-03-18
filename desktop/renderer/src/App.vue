@@ -174,8 +174,10 @@ onMounted(async () => {
   window.openclaw.gateway.getStatus().then((s) => (gateway.status = s));
   window.openclaw.gateway.getPort().then((p) => (gateway.port = p));
   window.openclaw.chat.isConnected().then((c) => {
-    chatStore.wsConnected = c;
-    if (c) chatStore.loadHistory();
+    if (c && !chatStore.wsConnected) {
+      chatStore.wsConnected = c;
+      chatStore.loadHistory();
+    }
   });
 
   // Apply persisted theme and accent color

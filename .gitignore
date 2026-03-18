@@ -4,6 +4,7 @@
 
 # Secrets / environment
 .env
+# Legacy test file
 litellm_auth_and_url.txt
 
 # Runtime config (may contain user secrets)
