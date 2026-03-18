@@ -5,7 +5,7 @@ a = Analysis(
     ['deploy.py'],
     pathex=[],
     binaries=[],
-    datas=[('microclaw.ico', '.'), ('microclaw.png', '.'), ('dist/microclaw-portable.zip', '.'), ('scripts/generate-skill-snapshot.js', 'scripts'), ('skills', 'skills')],
+    datas=[('microclaw.ico', '.'), ('microclaw.png', '.'), ('dist/microclaw-portable.zip', '.'), ('scripts/generate-skill-snapshot.js', 'scripts'), ('skills', 'skills'), ('C:/Users/yizhitao/Downloads/Sandboxie-Plus-x64-v1.17.2.exe', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
