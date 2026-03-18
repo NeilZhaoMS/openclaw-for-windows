@@ -165,15 +165,7 @@ function createNewSession() {
 }
 
 function deleteSession(key: string) {
-  sessionStore.removeSession(key);
-  // If deleting the current session, create a new one
-  if (chatStore.sessionKey === key) {
-    if (sessionStore.sessions.length > 0) {
-      chatStore.switchSession(sessionStore.sortedSessions[0].key);
-    } else {
-      chatStore.newSession();
-    }
-  }
+  chatStore.deleteSession(key);
 }
 </script>
 
