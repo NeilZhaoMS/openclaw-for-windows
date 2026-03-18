@@ -517,13 +517,14 @@ class DeployerApp(tk.Tk):
         steps = [
             (5,  "检查 Git…",           ws.ensure_git),
             (15, "检查 Node.js…",       ws.check_node_windows),
-            (28, "安装 Node.js…",       ws.install_node_windows),
-            (36, "配置 npm 镜像…",      ws.setup_npm_mirror),
-            (48, "安装 MicroClaw…",      ws.install_openclaw_windows),
-            (54, "优化启动速度…",       ws.warmup_compile_cache),
-            (58, "配置系统 PATH…",      ws.add_to_path),
-            (65, "写入配置文件…",       ws.write_config),
-            (72, "安装桌面客户端…",     ws.install_desktop_client),
+            (30, "安装 Node.js…",       ws.install_node_windows),
+            (40, "配置 npm 镜像…",      ws.setup_npm_mirror),
+            (55, "安装 MicroClaw…",      ws.install_openclaw_windows),
+            (60, "优化启动速度…",       ws.warmup_compile_cache),
+            (65, "配置系统 PATH…",      ws.add_to_path),
+            (75, "写入配置文件…",       ws.write_config),
+            (85, "安装桌面客户端…",     ws.install_desktop_client),
+            (97, "验证安装…",           self._verify),
         ]
 
         # Conditionally add Sandboxie installation steps (before shortcut creation)
@@ -602,12 +603,11 @@ class DeployerApp(tk.Tk):
             self._set_progress(100, "安装完成！")
             self._complete_icon.config(text="✓", fg=SUCCESS)
             self._complete_title.config(text="安装完成！", fg=FG)
-            msg = "MicroClaw 已成功安装到您的电脑."
+            msg = "MicroClaw 已成功安装到您的电脑。"
             if self._sandboxie_var.get() and WindowsSetup.is_sandboxie_installed():
                 msg += "\n\n桌面已创建「MicroClaw (Sandboxed)」快捷方式，\n可在沙箱中安全运行。"
             self._complete_msg.config(text=msg)
             self._shortcut_check.pack(pady=(12, 0))
-
             self._show_page(3)
         self.after(0, _do)
 
@@ -695,6 +695,7 @@ class DeployerApp(tk.Tk):
             self._complete_icon.config(text="✓", fg=SUCCESS)
             self._complete_title.config(text="卸载完成", fg=FG)
             self._complete_msg.config(text="MicroClaw 已从您的电脑中移除。")
+            self._shortcut_var.set(False)
             self._shortcut_check.pack_forget()
             self._show_page(3)
         self.after(0, _do)
