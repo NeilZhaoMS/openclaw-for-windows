@@ -123,7 +123,34 @@ function getConfigPath(): string {
 
 function readConfig(): any {
   try {
-    return JSON.parse(fs.readFileSync(getConfigPath(), "utf-8"));
+    const raw = fs.readFileSync(getConfigPath(), "utf-8");
+    const config = JSON.parse(raw);
+
+    // Resolve ${VAR} references using ~/.openclaw/.env
+    const envPath = path.join(getOpenClawStateDir(), ".env");
+    const envVars: Record<string, string> = {};
+    if (fs.existsSync(envPath)) {
+      for (const line of fs.readFileSync(envPath, "utf-8").split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("#")) continue;
+        const eqIdx = trimmed.indexOf("=");
+        if (eqIdx > 0) {
+          envVars[trimmed.slice(0, eqIdx).trim()] = trimmed.slice(eqIdx + 1).trim();
+        }
+      }
+    }
+    // Walk the config and replace ${VAR} with env value
+    function resolveVars(obj: any): any {
+      if (typeof obj === "string") {
+        return obj.replace(/\$\{(\w+)\}/g, (_, key) => envVars[key] ?? process.env[key] ?? "");
+      }
+      if (Array.isArray(obj)) return obj.map(resolveVars);
+      if (obj && typeof obj === "object") {
+        for (const k of Object.keys(obj)) obj[k] = resolveVars(obj[k]);
+      }
+      return obj;
+    }
+    return resolveVars(config);
   } catch {
     return null;
   }

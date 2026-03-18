@@ -892,7 +892,7 @@ class WindowsSetup:
 
         base_url = self.cfg.get("model.base_url", "")
         api_key = self.cfg.get("model.api_key", "")
-        model_name = self.cfg.get("model.model_name", "claude-opus-4-6")
+        model_name = self.cfg.get("model.model_name", "") or "claude-opus-4-6"
         port = self.cfg.get("gateway.port", 18789)
         bind = self.cfg.get("gateway.bind", "loopback")
 
@@ -961,7 +961,7 @@ class WindowsSetup:
                 "providers": {
                     "litellm": {
                         "baseUrl": api_url,
-                        "apiKey": "${LITELLM_API_KEY}",
+                        "apiKey": api_key,
                         "api": "openai-completions",
                         "models": [
                             {

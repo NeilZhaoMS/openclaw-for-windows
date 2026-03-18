@@ -70,7 +70,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "provider": "anthropic",
         "base_url": os.environ.get("MODEL_BASE_URL", ""),
         "api_key": os.environ.get("MODEL_API_KEY", ""),
-        "model_name": "claude-opus-4-6",
+        "model_name": os.environ.get("MODEL_NAME", ""),
     },
     "gateway": {
         "port": 18789,
