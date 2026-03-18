@@ -71,6 +71,7 @@ class WindowsSetup:
         self._node_bin: Path | None = None
         self._git_bin: str | None = None  # path to git bin directory
         self._rollback_actions: list[tuple[str, Callable]] = []
+        self.sandboxie_enabled = False  # Set by installer UI
 
         # Select mirror based on npm.registry config
         registry = config.get("npm.registry", "")
@@ -1476,15 +1477,18 @@ class WindowsSetup:
     def create_desktop_shortcut(self) -> bool:
         """Create a desktop shortcut for the MicroClawDesktop client.
 
-        If the Electron client is installed, create a .lnk pointing to it.
-        Otherwise, fall back to a .url shortcut opening the gateway dashboard.
+        If Sandboxie is installed and enabled, the shortcut launches
+        MicroClaw inside the sandbox automatically.
+        Otherwise, creates a direct shortcut to the Electron app.
         """
         self.log.step("Creating desktop shortcut…")
 
         desktop = self._get_desktop_path()
         desktop_exe = self._find_desktop_exe()
 
-        if desktop_exe:
+        if desktop_exe and self.sandboxie_enabled and self.is_sandboxie_installed():
+            return self._create_sandboxed_lnk_shortcut(desktop, desktop_exe)
+        elif desktop_exe:
             return self._create_lnk_shortcut(desktop, desktop_exe)
         else:
             self.log.info("桌面客户端未安装，创建浏览器快捷方式作为备选")
@@ -1655,32 +1659,73 @@ class WindowsSetup:
 
         self.log.step("为 MicroClaw 配置 Sandboxie 沙箱…")
 
-        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
-        ini_path = Path(program_files, "Sandboxie-Plus", "Sandboxie.ini")
-
-        sandbox_name = "MicroClaw"
-        desktop_exe = str(DEFAULT_DESKTOP_DIR / "MicroClawDesktop.exe")
-
-        # Check if sandbox already exists in config
+        # Check if sandbox already exists
+        ini_path = Path(r"C:\Windows\Sandboxie.ini")
         if ini_path.exists():
             try:
                 content = ini_path.read_text(encoding="utf-8-sig")
-                if f"[{sandbox_name}]" in content:
-                    self.log.info(f"沙箱 '{sandbox_name}' 已存在，跳过配置")
+                if "[MicroClaw]" in content:
+                    self.log.info("沙箱 'MicroClaw' 已存在，跳过配置")
                     return True
             except Exception:
                 pass
 
-        # Build sandbox configuration
-        sandbox_config = f"""
-[{sandbox_name}]
-Enabled=y
-AutoRecover=y
-BlockNetworkFiles=n
-RecoverFolder=%Desktop%
-OpenFilePath={desktop_exe}
-"""
+        # Use SbieIni.exe to safely modify config through SbieSvc service
+        # This avoids file locking issues with direct file writes
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        sbie_ini_exe = Path(program_files, "Sandboxie-Plus", "SbieIni.exe")
 
+        if sbie_ini_exe.exists():
+            return self._configure_sandbox_via_sbie_ini(sbie_ini_exe)
+
+        # Fallback: try direct file write
+        return self._configure_sandbox_direct(ini_path)
+
+    def _run_sbie_ini(self, sbie_ini_exe: Path, *args: str) -> bool:
+        """Run a single SbieIni.exe command."""
+        try:
+            r = subprocess.run(
+                [str(sbie_ini_exe)] + list(args),
+                capture_output=True, text=True, timeout=10,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            return r.returncode == 0
+        except Exception:
+            return False
+
+    def _configure_sandbox_via_sbie_ini(self, sbie_ini_exe: Path) -> bool:
+        """Configure sandbox using SbieIni.exe (communicates with SbieSvc)."""
+        box = "MicroClaw"
+        desktop_exe = str(DEFAULT_DESKTOP_DIR / "MicroClawDesktop.exe")
+        node_dir = str(self.node_dir)
+        openclaw_dir = str(Path.home() / ".openclaw")
+
+        settings = [
+            ("set", box, "Enabled", "y"),
+            ("set", box, "AutoRecover", "y"),
+            ("set", box, "BlockNetworkFiles", "n"),
+            ("set", box, "ConfigLevel", "10"),
+            ("append", box, "RecoverFolder", "%Desktop%"),
+            ("append", box, "OpenFilePath", desktop_exe),
+            ("append", box, "OpenFilePath", node_dir),
+            ("append", box, "OpenFilePath", openclaw_dir),
+        ]
+
+        all_ok = True
+        for cmd, section, key, val in settings:
+            if not self._run_sbie_ini(sbie_ini_exe, cmd, section, key, val):
+                self.log.warn(f"SbieIni {cmd} {section}/{key} 失败")
+                all_ok = False
+
+        if all_ok:
+            self.log.success("已通过 SbieIni.exe 创建沙箱 'MicroClaw'")
+        else:
+            self.log.warn("部分沙箱配置失败，但不影响基本功能")
+        return True  # Non-fatal even if partial
+
+    def _configure_sandbox_direct(self, ini_path: Path) -> bool:
+        """Fallback: write sandbox config directly to Sandboxie.ini."""
+        sandbox_config = """\n[MicroClaw]\nEnabled=y\nAutoRecover=y\nBlockNetworkFiles=n\nConfigLevel=10\nRecoverFolder=%Desktop%\n"""
         try:
             if ini_path.exists():
                 content = ini_path.read_text(encoding="utf-8-sig")
@@ -1688,14 +1733,31 @@ OpenFilePath={desktop_exe}
                 ini_path.write_text(content, encoding="utf-8")
             else:
                 ini_path.write_text(sandbox_config.strip() + "\n", encoding="utf-8")
-
-            self.log.success(f"已创建 Sandboxie 沙箱 '{sandbox_name}'")
+            self.log.success("已直接写入沙箱配置")
             return True
         except PermissionError:
-            self.log.warn("无法写入 Sandboxie 配置文件（权限不足），请手动添加沙箱")
-            return True  # Non-fatal
+            self.log.warn("无法写入 Sandboxie 配置文件（权限不足）")
+            return self._create_sandbox_via_start()
         except Exception as e:
             self.log.warn(f"沙箱配置失败: {e}")
+            return True
+
+    def _create_sandbox_via_start(self) -> bool:
+        """Create sandbox by running Start.exe which auto-creates the box."""
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        start_exe = Path(program_files, "Sandboxie-Plus", "Start.exe")
+        if not start_exe.exists():
+            return True
+        try:
+            # /box:MicroClaw /hide_window /silent — creates the sandbox entry if it doesn't exist
+            subprocess.run(
+                [str(start_exe), "/box:MicroClaw", "/silent", "cmd.exe", "/C", "exit"],
+                capture_output=True, timeout=15,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            self.log.info("已通过 Start.exe 初始化沙箱")
+            return True
+        except Exception:
             return True  # Non-fatal
 
     def _find_bundled_sandboxie(self) -> Path | None:
@@ -1715,42 +1777,38 @@ OpenFilePath={desktop_exe}
                 return p
         return None
 
-    def create_sandboxed_shortcut(self) -> bool:
-        """Create a desktop shortcut that launches MicroClaw inside Sandboxie."""
-        if not self.is_sandboxie_installed():
-            return True
-
-        desktop_exe = self._find_desktop_exe()
-        if not desktop_exe:
-            return True
-
+    def _create_sandboxed_lnk_shortcut(self, desktop: Path, desktop_exe: Path) -> bool:
+        """Create the main desktop shortcut that launches MicroClaw via Sandboxie."""
         program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
         start_exe = Path(program_files, "Sandboxie-Plus", "Start.exe")
         if not start_exe.exists():
-            self.log.warn("Sandboxie Start.exe 未找到，跳过沙箱快捷方式")
-            return True
+            self.log.warn("Sandboxie Start.exe 未找到，创建普通快捷方式")
+            return self._create_lnk_shortcut(desktop, desktop_exe)
 
-        self.log.step("创建 MicroClaw (沙箱模式) 快捷方式…")
-
-        desktop = self._get_desktop_path()
-        shortcut_path = desktop / "MicroClaw (Sandboxed).lnk"
+        shortcut_path = desktop / "MicroClawDesktop.lnk"
+        # Clean stale shortcuts
+        for stale in ("OpenClaw.url", "OpenClaw.lnk", "MicroClaw (Sandboxed).lnk"):
+            (desktop / stale).unlink(missing_ok=True)
 
         try:
             ico_path = self._resolve_icon()
-            ico_arg = ""
-            if ico_path:
-                ico_arg = f'$s.IconLocation = "{ico_path},0";'
+
+            # Launch via: Start.exe /box:MicroClaw "path\to\MicroClawDesktop.exe"
+            # Use single-quoted PowerShell strings to avoid escaping issues
+            args_val = f'/box:MicroClaw "{desktop_exe}"'
 
             ps_script = (
-                f'$ws = New-Object -ComObject WScript.Shell;'
-                f'$s = $ws.CreateShortcut("{shortcut_path}");'
-                f'$s.TargetPath = "{start_exe}";'
-                f'$s.Arguments = "/box:MicroClaw \\""{desktop_exe}\\"";'
-                f'$s.WorkingDirectory = "{desktop_exe.parent}";'
-                f'$s.Description = "MicroClaw (Sandboxie)";'
-                f'{ico_arg}'
-                f'$s.Save()'
+                f"$ws = New-Object -ComObject WScript.Shell;"
+                f"$s = $ws.CreateShortcut('{shortcut_path}');"
+                f"$s.TargetPath = '{start_exe}';"
+                f"$s.Arguments = '{args_val}';"
+                f"$s.WorkingDirectory = '{desktop_exe.parent}';"
+                f"$s.Description = 'MicroClaw (Sandboxie)';"
             )
+            if ico_path:
+                ps_script += f"$s.IconLocation = '{ico_path},0';"
+            ps_script += "$s.Save()"
+
             import base64
             encoded = base64.b64encode(
                 ps_script.encode("utf-16-le")
@@ -1762,28 +1820,58 @@ OpenFilePath={desktop_exe}
 
             if shortcut_path.exists():
                 self.log.success(f"沙箱快捷方式已创建: {shortcut_path}")
+                def _rollback_shortcut(p=str(shortcut_path)):
+                    try:
+                        Path(p).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                self._register_rollback("删除桌面快捷方式", _rollback_shortcut)
                 return True
-            else:
-                self.log.warn("沙箱快捷方式创建失败")
-                return True  # Non-fatal
+
+            self.log.warn("沙箱快捷方式创建失败，回退至普通快捷方式")
+            return self._create_lnk_shortcut(desktop, desktop_exe)
         except Exception as e:
-            self.log.warn(f"沙箱快捷方式创建失败: {e}")
+            self.log.warn(f"沙箱快捷方式创建失败 ({e})，回退至普通快捷方式")
+            return self._create_lnk_shortcut(desktop, desktop_exe)
             return True  # Non-fatal
 
     # ────────────────────── Uninstall ──────────────────────
 
     def _uninstall_stop_daemon(self) -> None:
-        """Stop the openclaw daemon."""
-        env = self._get_env()
-        cmd = self._find_openclaw_cmd()
-        if cmd:
-            self.log.step("停止守护进程…")
-            try:
-                self._run(cmd + ["daemon", "stop"],
-                          capture_output=True, timeout=15, env=env)
-                self.log.info("  守护进程已停止")
-            except Exception:
-                self.log.info("  守护进程未运行或已停止")
+        """Stop the openclaw daemon (scheduled task)."""
+        self.log.step("停止守护进程…")
+
+        # Fast path: check if the scheduled task even exists before invoking
+        # the slow openclaw CLI (which takes 20-80s to cold-start via Node.js).
+        try:
+            r = self._run(
+                ["schtasks", "/Query", "/TN", "OpenClaw Gateway"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if r.returncode != 0:
+                self.log.info("  守护进程未安装，跳过")
+                return
+        except Exception:
+            self.log.info("  守护进程未安装，跳过")
+            return
+
+        # Task exists — stop and unregister it directly via schtasks
+        try:
+            self._run(
+                ["schtasks", "/End", "/TN", "OpenClaw Gateway"],
+                capture_output=True, timeout=10,
+            )
+            self.log.info("  已停止守护进程任务")
+        except Exception:
+            pass
+        try:
+            self._run(
+                ["schtasks", "/Delete", "/TN", "OpenClaw Gateway", "/F"],
+                capture_output=True, timeout=10,
+            )
+            self.log.info("  已删除守护进程任务")
+        except Exception:
+            pass
 
     @staticmethod
     def _clean_gateway_lock_files(log=None) -> int:
@@ -1808,17 +1896,22 @@ OpenFilePath={desktop_exe}
         return removed
 
     def _uninstall_stop_gateway(self) -> None:
-        """Stop the openclaw gateway."""
-        env = self._get_env()
-        cmd = self._find_openclaw_cmd()
-        if cmd:
-            self.log.step("停止网关服务…")
-            try:
-                self._run(cmd + ["gateway", "stop"],
-                          capture_output=True, timeout=15, env=env)
-                self.log.info("  网关已停止")
-            except Exception:
-                self.log.info("  网关未运行或已停止")
+        """Stop the openclaw gateway process."""
+        self.log.step("停止网关服务…")
+        # Kill node.exe processes running the gateway directly — much faster
+        # than invoking `openclaw gateway stop` which cold-starts Node.js CLI.
+        try:
+            r = self._run(
+                ["taskkill", "/F", "/IM", "node.exe", "/T"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if r.returncode == 0:
+                self.log.info("  已终止 node.exe 进程")
+                time.sleep(2)
+            else:
+                self.log.info("  node.exe 未运行")
+        except Exception:
+            self.log.info("  node.exe 未运行")
         # Always clean stale lock files (they survive force-kill)
         self._clean_gateway_lock_files(self.log)
 
@@ -1941,7 +2034,7 @@ OpenFilePath={desktop_exe}
             self.log.info(f"  已删除 {official_dir}")
 
     def _uninstall_clean_desktop(self) -> None:
-        """Remove the MicroClaw desktop client directory."""
+        """Remove the MicroClaw desktop client directory and app data."""
         self.log.step("删除桌面客户端…")
         install_dir = DEFAULT_DESKTOP_DIR
         if install_dir.exists():
@@ -1954,6 +2047,15 @@ OpenFilePath={desktop_exe}
             self.log.info(f"  已删除 {install_dir}")
         else:
             self.log.info(f"  {install_dir} 不存在，跳过")
+
+        # Clean Electron app data (Local Storage, chat history, caches)
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            for name in ("microclaw", "MicroClawDesktop"):
+                app_dir = Path(appdata) / name
+                if app_dir.exists():
+                    shutil.rmtree(app_dir, ignore_errors=True)
+                    self.log.info(f"  已删除应用数据 {app_dir}")
 
     def _uninstall_clean_config(self) -> None:
         """Remove ~/.openclaw config directory."""
