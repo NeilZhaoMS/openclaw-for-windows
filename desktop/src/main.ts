@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, shell } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 import * as http from "http";
@@ -186,6 +186,20 @@ function createMainWindow(): BrowserWindow {
     if (!settingsStore.get('startMinimized')) {
       win.show();
     }
+  });
+
+  // Open external links in the default browser instead of navigating the app
+  win.webContents.on("will-navigate", (event, url) => {
+    // Allow navigation to our own renderer pages (dev server or file://)
+    if (url.startsWith("file://") || url.startsWith("http://localhost")) return;
+    event.preventDefault();
+    shell.openExternal(url);
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      shell.openExternal(url);
+    }
+    return { action: "deny" };
   });
 
   return win;
@@ -927,6 +941,13 @@ function registerIpcHandlers(): void {
     }
   });
   ipcMain.handle("window:close", () => mainWindow?.close());
+
+  // --- Shell ---
+  ipcMain.handle("shell:open-external", (_event, url: string) => {
+    if (typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"))) {
+      shell.openExternal(url);
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------

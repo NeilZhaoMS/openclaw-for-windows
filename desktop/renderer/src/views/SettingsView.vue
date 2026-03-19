@@ -979,7 +979,7 @@ async function saveBraveApiKey() {
 }
 
 function openExternal(url: string) {
-  window.open(url, "_blank");
+  window.openclaw.shell.openExternal(url);
 }
 
 async function reconnectGateway() {

@@ -127,4 +127,9 @@ contextBridge.exposeInMainWorld("openclaw", {
     maximize: () => ipcRenderer.invoke("window:maximize"),
     close: () => ipcRenderer.invoke("window:close"),
   },
+
+  // --- Shell ---
+  shell: {
+    openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
+  },
 });
