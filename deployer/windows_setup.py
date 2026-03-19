@@ -1723,6 +1723,7 @@ class WindowsSetup:
             ("set", box, "AutoRecover", "y"),
             ("set", box, "BlockNetworkFiles", "n"),
             ("set", box, "ConfigLevel", "10"),
+            ("set", box, "BorderColor", "#00FFFF,ttl"),
             ("append", box, "RecoverFolder", "%Desktop%"),
             ("append", box, "OpenFilePath", desktop_exe),
             ("append", box, "OpenFilePath", node_dir),
@@ -1743,7 +1744,7 @@ class WindowsSetup:
 
     def _configure_sandbox_direct(self, ini_path: Path) -> bool:
         """Fallback: write sandbox config directly to Sandboxie.ini."""
-        sandbox_config = """\n[MicroClaw]\nEnabled=y\nAutoRecover=y\nBlockNetworkFiles=n\nConfigLevel=10\nRecoverFolder=%Desktop%\n"""
+        sandbox_config = """\n[MicroClaw]\nEnabled=y\nAutoRecover=y\nBlockNetworkFiles=n\nConfigLevel=10\nBorderColor=#00FFFF,ttl\nRecoverFolder=%Desktop%\n"""
         try:
             if ini_path.exists():
                 content = ini_path.read_text(encoding="utf-8-sig")
@@ -1812,7 +1813,6 @@ class WindowsSetup:
             ico_path = self._resolve_icon()
 
             # Launch via: Start.exe /box:MicroClaw "path\to\MicroClawDesktop.exe"
-            # Use single-quoted PowerShell strings to avoid escaping issues
             args_val = f'/box:MicroClaw "{desktop_exe}"'
 
             ps_script = (
@@ -1851,7 +1851,6 @@ class WindowsSetup:
         except Exception as e:
             self.log.warn(f"沙箱快捷方式创建失败 ({e})，回退至普通快捷方式")
             return self._create_lnk_shortcut(desktop, desktop_exe)
-            return True  # Non-fatal
 
     # ────────────────────── Uninstall ──────────────────────
 
