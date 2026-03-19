@@ -3,12 +3,14 @@
     <!-- Chat header -->
     <div class="chat-header">
       <div class="chat-header__left">
-        <span class="chat-title">{{ currentAgent?.name || "选择一个智能体" }}</span>
-        <span class="chat-session-key" v-if="chatStore.sessionKey">{{ chatStore.sessionKey }}</span>
+        <span class="chat-title">{{ sessionTitle }}</span>
       </div>
       <div class="chat-header__right">
+        <button class="header-btn" @click="goHome" title="返回首页">
+          ← 首页
+        </button>
         <button class="header-btn" @click="createNewChat" title="新对话">
-          + 新对话
+          + 新任务
         </button>
       </div>
     </div>
@@ -22,8 +24,9 @@
 
       <!-- Empty state -->
       <div v-else-if="chatStore.messages.length === 0 && !chatStore.streaming" class="chat-empty">
-        <div class="chat-empty__title">OpenClaw</div>
-        <div class="chat-empty__hint">选择一个智能体，开始对话</div>
+        <div class="chat-empty__logo">⚡</div>
+        <div class="chat-empty__title">MicroClaw</div>
+        <div class="chat-empty__hint">输入指令开始新任务</div>
       </div>
 
       <!-- Grouped messages -->
@@ -94,7 +97,7 @@
 
     <!-- Compose area -->
     <div class="chat-compose">
-      <div class="chat-compose__row">
+      <div class="chat-compose__wrapper">
         <textarea
           ref="inputRef"
           v-model="inputText"
@@ -104,40 +107,45 @@
           rows="1"
           :disabled="!chatStore.wsConnected"
         ></textarea>
-        <div class="chat-compose__actions">
-          <button
-            v-if="chatStore.streaming"
-            class="compose-btn compose-btn--stop"
-            @click="handleAbort"
-            title="停止生成"
-          >
-            停止
-          </button>
-          <button
-            v-else
-            class="compose-btn compose-btn--send"
-            @click="handleSend"
-            :disabled="!inputText.trim() || !chatStore.wsConnected"
-            title="发送"
-          >
-            发送<kbd class="btn-kbd">↵</kbd>
-          </button>
-        </div>
+        <button
+          v-if="chatStore.streaming"
+          class="compose-circle-btn stop"
+          @click="handleAbort"
+          title="停止生成"
+        >
+          ■
+        </button>
+        <button
+          v-else
+          class="compose-circle-btn send"
+          :class="{ active: inputText.trim() && chatStore.wsConnected }"
+          @click="handleSend"
+          :disabled="!inputText.trim() || !chatStore.wsConnected"
+          title="发送"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 2L11 13" /><path d="M22 2L15 22L11 13L2 9L22 2Z" />
+          </svg>
+        </button>
       </div>
+      <div class="chat-compose__hint">MicroClaw 已接入端到端加密防护。按 Enter 发送指令。</div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useChatStore } from "@/stores/chat";
 import { useAgentStore } from "@/stores/agents";
+import { useSessionStore } from "@/stores/sessions";
 import { renderMarkdown } from "@/utils/markdown";
 
 const route = useRoute();
+const router = useRouter();
 const chatStore = useChatStore();
 const agentStore = useAgentStore();
+const sessionStore = useSessionStore();
 
 const inputText = ref("");
 const inputRef = ref<HTMLTextAreaElement>();
@@ -151,9 +159,14 @@ const currentAgent = computed(() => {
   return agentStore.agents.find((a) => a.id === agentId);
 });
 
+const sessionTitle = computed(() => {
+  const s = sessionStore.sessions.find((s) => s.key === chatStore.sessionKey);
+  return s?.title || currentAgent.value?.name || 'MicroClaw';
+});
+
 const composePlaceholder = computed(() =>
   chatStore.wsConnected
-    ? "输入消息 (↩ 发送, Shift+↩ 换行)"
+    ? "键入指令执行任务，或通过自然语言开启交互..."
     : "等待 Gateway 连接…"
 );
 
@@ -284,6 +297,10 @@ function createNewChat() {
   chatStore.newSession();
 }
 
+function goHome() {
+  router.push('/home');
+}
+
 // Intercept clicks on <a> tags in rendered markdown to open in default browser
 function handleThreadClick(e: MouseEvent) {
   const target = (e.target as HTMLElement)?.closest?.('a');
@@ -385,10 +402,21 @@ function handleThreadClick(e: MouseEvent) {
   padding-bottom: 60px;
 }
 
-.chat-empty__title {
+.chat-empty__logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #2563eb, #3b82f6);
+  display: grid;
+  place-items: center;
   font-size: 28px;
-  font-weight: 600;
-  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.chat-empty__title {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-primary);
   letter-spacing: -0.02em;
 }
 
@@ -706,26 +734,34 @@ function handleThreadClick(e: MouseEvent) {
 /* ── Compose ── */
 .chat-compose {
   flex-shrink: 0;
-  padding: 10px 20px 16px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-secondary);
+  padding: 12px 20px 16px;
+  background: var(--bg-primary);
 }
 
-.chat-compose__row {
+.chat-compose__wrapper {
   display: flex;
-  align-items: stretch;
-  gap: 10px;
+  align-items: center;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 4px 4px 4px 18px;
+  box-shadow: var(--card-shadow);
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.chat-compose__row textarea {
+.chat-compose__wrapper:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-subtle);
+}
+
+.chat-compose__wrapper textarea {
   flex: 1;
-  height: 40px;
-  min-height: 40px;
-  max-height: 150px;
-  padding: 9px 12px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 120px;
+  padding: 8px 0;
+  background: transparent;
+  border: none;
   color: var(--text-primary);
   font-size: 14px;
   font-family: inherit;
@@ -733,77 +769,63 @@ function handleThreadClick(e: MouseEvent) {
   resize: none;
   outline: none;
   overflow-y: auto;
-  transition: border-color 0.15s;
 }
 
-.chat-compose__row textarea:focus {
-  border-color: var(--accent);
-}
-
-.chat-compose__row textarea::placeholder {
+.chat-compose__wrapper textarea::placeholder {
   color: var(--text-muted);
 }
 
-.chat-compose__row textarea:disabled {
+.chat-compose__wrapper textarea:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
 
-.chat-compose__actions {
-  flex-shrink: 0;
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.compose-btn {
-  padding: 0 16px;
+.compose-circle-btn {
+  width: 40px;
   height: 40px;
-  font-size: 13px;
-  font-family: inherit;
+  border-radius: 50%;
   border: none;
-  border-radius: 8px;
+  display: grid;
+  place-items: center;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  transition: all 0.12s;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+  font-family: inherit;
 }
 
-.compose-btn--send {
+.compose-circle-btn.send {
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+}
+
+.compose-circle-btn.send.active {
   background: var(--accent);
   color: #fff;
 }
 
-.compose-btn--send:hover:not(:disabled) {
-  background: var(--accent-hover);
+.compose-circle-btn.send:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
 }
 
-.compose-btn--send:disabled {
-  opacity: 0.35;
+.compose-circle-btn.send:disabled {
   cursor: not-allowed;
 }
 
-.compose-btn--stop {
+.compose-circle-btn.stop {
   background: var(--bg-tertiary);
   color: var(--danger);
-  border: 1px solid var(--border);
+  font-size: 14px;
 }
 
-.compose-btn--stop:hover {
-  border-color: var(--danger);
+.compose-circle-btn.stop:hover {
+  background: rgba(239, 68, 68, 0.1);
 }
 
-.btn-kbd {
-  font-size: 10px;
-  opacity: 0.6;
-  margin-left: 2px;
-  padding: 1px 4px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 3px;
-  font-family: inherit;
-  background: transparent;
-  color: inherit;
+.chat-compose__hint {
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 8px;
 }
 </style>
