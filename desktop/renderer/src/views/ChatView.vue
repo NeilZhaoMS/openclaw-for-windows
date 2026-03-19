@@ -14,7 +14,7 @@
     </div>
 
     <!-- Chat thread -->
-    <div class="chat-thread" ref="threadRef" @scroll="handleScroll">
+    <div class="chat-thread" ref="threadRef" @scroll="handleScroll" @click="handleThreadClick">
       <!-- Loading -->
       <div v-if="chatStore.loading" class="chat-empty">
         <div class="chat-empty__hint">加载中…</div>
@@ -282,6 +282,18 @@ async function handleAbort() {
 
 function createNewChat() {
   chatStore.newSession();
+}
+
+// Intercept clicks on <a> tags in rendered markdown to open in default browser
+function handleThreadClick(e: MouseEvent) {
+  const target = (e.target as HTMLElement)?.closest?.('a');
+  if (!target) return;
+  const href = target.getAttribute('href');
+  if (href && (href.startsWith('http://') || href.startsWith('https://'))) {
+    e.preventDefault();
+    e.stopPropagation();
+    window.openclaw.shell.openExternal(href);
+  }
 }
 </script>
 

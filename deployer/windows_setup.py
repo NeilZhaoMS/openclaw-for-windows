@@ -228,9 +228,30 @@ class WindowsSetup:
             self.log.warn(f"  Could not update system PATH: {e}")
 
     def _remove_from_system_path(self, directory: str):
-        """Remove a directory from system PATH via registry."""
+        """Remove a directory from both system and user PATH via registry.
+
+        For system PATH, tries direct registry access first; if that fails
+        (no admin), elevates via UAC to run a PowerShell snippet.
+        For user PATH, no elevation is needed.
+        """
+        import winreg
+
+        # ── User PATH (no elevation needed) ──
         try:
-            import winreg
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Environment",
+                0, winreg.KEY_READ | winreg.KEY_WRITE,
+            )
+            current, _ = winreg.QueryValueEx(key, "Path")
+            parts = [p for p in current.split(";") if p.strip().lower() != directory.lower()]
+            winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, ";".join(parts))
+            winreg.CloseKey(key)
+        except Exception:
+            pass
+
+        # ── System PATH (requires admin) ──
+        try:
             key = winreg.OpenKey(
                 winreg.HKEY_LOCAL_MACHINE,
                 r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
@@ -240,6 +261,29 @@ class WindowsSetup:
             parts = [p for p in current.split(";") if p.strip().lower() != directory.lower()]
             winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, ";".join(parts))
             winreg.CloseKey(key)
+        except PermissionError:
+            # Elevate via UAC
+            self._remove_from_system_path_elevated(directory)
+        except Exception:
+            pass
+
+    def _remove_from_system_path_elevated(self, directory: str):
+        """Remove a directory from system PATH via an elevated PowerShell script."""
+        # Escape for PowerShell — use single quotes around the directory
+        safe_dir = directory.replace("'", "''")
+        ps_script = (
+            f"$regPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment';"
+            f"$cur = (Get-ItemProperty -Path $regPath -Name Path).Path;"
+            f"$parts = $cur -split ';' | Where-Object {{ $_.Trim().ToLower() -ne '{safe_dir.lower()}' }};"
+            f"Set-ItemProperty -Path $regPath -Name Path -Value ($parts -join ';');"
+        )
+        try:
+            self._run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                 f"-ArgumentList '-NoProfile','-Command','{ps_script}'"],
+                capture_output=True, timeout=30,
+            )
         except Exception:
             pass
 
@@ -284,11 +328,37 @@ class WindowsSetup:
             winreg.CloseKey(key)
             self.log.info(f"  Inserted {directory} before system nodejs in machine PATH")
         except PermissionError:
-            self.log.warn("  No admin rights to update system PATH – user PATH only")
+            # Elevate via UAC to update system PATH
+            self._prepend_before_system_nodejs_elevated(directory)
         except Exception as e:
             self.log.warn(f"  Could not update system PATH: {e}")
 
     # ────────────────────── Node.js ──────────────────────
+
+    def _prepend_before_system_nodejs_elevated(self, directory: str):
+        """Insert directory before nodejs in system PATH via an elevated PowerShell script."""
+        safe_dir = directory.replace("'", "''")
+        ps_script = (
+            f"$regPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment';"
+            f"$cur = (Get-ItemProperty -Path $regPath -Name Path).Path;"
+            f"$parts = $cur -split ';' | Where-Object {{ $_ }};"
+            f"$dirLower = '{safe_dir.lower()}';"
+            f"if ($parts.ToLower() -contains $dirLower) {{ exit 0 }};"
+            f"$idx = -1; for ($i=0; $i -lt $parts.Count; $i++) {{ if ($parts[$i] -match 'nodejs') {{ $idx = $i; break }} }};"
+            f"if ($idx -ge 0) {{ $parts = $parts[0..($idx-1)] + '{safe_dir}' + $parts[$idx..($parts.Count-1)] }}"
+            f"else {{ $parts = @('{safe_dir}') + $parts }};"
+            f"Set-ItemProperty -Path $regPath -Name Path -Value ($parts -join ';');"
+        )
+        try:
+            self._run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                 f"-ArgumentList '-NoProfile','-Command','{ps_script}'"],
+                capture_output=True, timeout=30,
+            )
+            self.log.info(f"  Inserted {directory} before system nodejs in machine PATH (elevated)")
+        except Exception as e:
+            self.log.warn(f"  Could not update system PATH (elevated): {e}")
 
     def _get_arch(self) -> str:
         """Return 'x64', 'x86', or 'arm64' based on platform."""
@@ -456,10 +526,14 @@ class WindowsSetup:
                     shutil.rmtree(d, ignore_errors=True)
                 self._register_rollback("删除 Node.js", _rollback_node)
 
-                # Add Windows Defender exclusion for managed node dir —
+                # Add Windows Defender exclusions for all managed directories —
                 # real-time AV scanning thousands of JS files in node_modules
                 # is the main cause of slow gateway startup on Windows.
-                self._add_defender_exclusion(self.node_dir)
+                self._add_defender_exclusions([
+                    self.node_dir,                      # ~/.openclaw-node (node + node_modules)
+                    Path.home() / ".openclaw",          # config, skills, compile-cache
+                    Path.home() / ".microclaw",         # Electron desktop client
+                ])
 
                 return True
 
@@ -832,6 +906,59 @@ class WindowsSetup:
             return True
         except Exception as e:
             self.log.warn(f"Compile cache warmup failed (non-fatal): {e}")
+            return True  # non-fatal
+
+    def launch_gateway_preview(self) -> bool:
+        """Launch the gateway in a visible PowerShell window for 5 minutes.
+
+        Gives the user immediate visual feedback that the gateway is working
+        after installation, and pre-warms the compile cache more thoroughly.
+        The window auto-closes after 5 minutes.
+        """
+        self.log.step("启动网关预览（5 分钟后自动关闭）…")
+
+        openclaw_cmd = self._find_openclaw_cmd()
+        if not openclaw_cmd:
+            self.log.info("  openclaw 未找到，跳过网关预览")
+            return True
+
+        state_dir = Path.home() / ".openclaw"
+        cache_dir = state_dir / "compile-cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        # Build a PowerShell script that runs the gateway and kills it after 5 min
+        openclaw_path = openclaw_cmd[0].replace("'", "''")
+        ps_lines = [
+            "$host.UI.RawUI.WindowTitle = 'OpenClaw Gateway (5 min preview)'",
+            "Write-Host '=====================================' -ForegroundColor Cyan",
+            "Write-Host '  OpenClaw Gateway - 安装后预览' -ForegroundColor Cyan",
+            "Write-Host '  5 分钟后自动关闭' -ForegroundColor Yellow",
+            "Write-Host '=====================================' -ForegroundColor Cyan",
+            "Write-Host ''",
+            f"$env:OPENCLAW_STATE_DIR = '{str(state_dir).replace(chr(39), chr(39)*2)}'",
+            f"$env:NODE_COMPILE_CACHE = '{str(cache_dir).replace(chr(39), chr(39)*2)}'",
+            "$env:NODE_OPTIONS = '--dns-result-order=ipv4first'",
+            "$env:NODE_ENV = 'production'",
+            f"$proc = Start-Process -FilePath '{openclaw_path}' "
+            f"-ArgumentList 'gateway','run','--port','18789','--bind','loopback','--force','--allow-unconfigured' "
+            f"-PassThru -NoNewWindow",
+            "Start-Sleep -Seconds 300",
+            "if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }",
+            "Write-Host '' ",
+            "Write-Host '网关预览已结束。' -ForegroundColor Yellow",
+        ]
+        ps_script = "; ".join(ps_lines)
+
+        try:
+            # Launch in a NEW visible PowerShell window (not hidden)
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-Command", ps_script],
+                creationflags=0x00000010,  # CREATE_NEW_CONSOLE
+            )
+            self.log.success("网关预览窗口已启动")
+            return True
+        except Exception as e:
+            self.log.warn(f"网关预览启动失败（非致命）: {e}")
             return True  # non-fatal
 
     def _register_rollback_openclaw(self, npm: str, env: dict):
@@ -2053,7 +2180,7 @@ class WindowsSetup:
         node_dir = self.node_dir
         if node_dir.exists():
             self._remove_from_system_path(str(node_dir))
-            self.log.info(f"  从系统 PATH 中移除 {node_dir}")
+            self.log.info(f"  从 PATH 中移除 {node_dir}")
             # Log files being deleted
             try:
                 count = sum(1 for _ in node_dir.rglob("*") if _.is_file())
@@ -2064,6 +2191,21 @@ class WindowsSetup:
             self.log.info(f"  已删除 {node_dir}")
         else:
             self.log.info(f"  {node_dir} 不存在，跳过")
+
+        # Also clean npm global bin from PATH (add_to_path adds this too)
+        npm_global = Path.home() / "AppData" / "Roaming" / "npm"
+        self._remove_from_system_path(str(npm_global))
+        self.log.info(f"  从 PATH 中移除 {npm_global}")
+
+        # Broadcast WM_SETTINGCHANGE so Explorer picks up PATH changes
+        try:
+            import ctypes
+            HWND_BROADCAST = 0xFFFF
+            WM_SETTINGCHANGE = 0x001A
+            ctypes.windll.user32.SendMessageTimeoutW(
+                HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", 0x0002, 5000, None)
+        except Exception:
+            pass
 
     def _uninstall_clean_official(self) -> None:
         """Remove official OpenClaw desktop app if present."""
@@ -2186,26 +2328,45 @@ class WindowsSetup:
                 return target_ico
         return None
 
-    def _add_defender_exclusion(self, target_dir: Path) -> None:
-        """Best-effort: add Windows Defender exclusion for a directory.
+    def _add_defender_exclusions(self, dirs: list[Path]) -> None:
+        """Best-effort: add Windows Defender exclusions for multiple directories.
 
-        Real-time AV scanning thousands of JS files in node_modules is the
-        primary cause of multi-minute gateway startup on Windows.
-        Requires elevated privileges — silently skips if not available.
+        Real-time AV scanning thousands of JS/EXE files is the primary cause
+        of slow gateway startup on Windows.  Batches all dirs into one call
+        to avoid multiple UAC prompts.
         """
+        existing = [d for d in dirs if d.exists()]
+        if not existing:
+            return
+
+        # Try without elevation first
+        paths_arg = ",".join(f'"{d}"' for d in existing)
         try:
             r = self._run(
                 ["powershell", "-NoProfile", "-Command",
-                 f'Add-MpPreference -ExclusionPath "{target_dir}"'],
+                 f"Add-MpPreference -ExclusionPath {paths_arg}"],
                 capture_output=True, text=True, timeout=15,
             )
             if r.returncode == 0:
-                self.log.info(f"  Windows Defender exclusion added for {target_dir}")
-            else:
-                # Expected to fail without admin — silently skip
-                self.log.debug(f"  Defender exclusion skipped (needs admin): {r.stderr.strip()[:200]}")
+                for d in existing:
+                    self.log.info(f"  Defender exclusion added: {d}")
+                return
         except Exception:
             pass
+
+        # Needs admin — single elevated call for all dirs
+        safe_paths = ",".join(f"''{str(d).replace(chr(39), chr(39)*2)}''" for d in existing)
+        try:
+            self._run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                 f"-ArgumentList '-NoProfile','-Command','Add-MpPreference -ExclusionPath {safe_paths}'"],
+                capture_output=True, timeout=30,
+            )
+            for d in existing:
+                self.log.info(f"  Defender exclusion added (elevated): {d}")
+        except Exception as e:
+            self.log.debug(f"  Defender exclusion skipped (needs admin): {e}")
 
     def _find_openclaw_cmd(self) -> list[str] | None:
         """Find openclaw executable on Windows.

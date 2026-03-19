@@ -103,6 +103,9 @@ interface OpenClawAPI {
     maximize(): Promise<void>;
     close(): Promise<void>;
   };
+  shell: {
+    openExternal(url: string): Promise<void>;
+  };
 }
 
 interface Window {

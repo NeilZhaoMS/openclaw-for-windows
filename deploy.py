@@ -580,6 +580,11 @@ class DeployerApp(tk.Tk):
                     return
 
         self._running = False
+        # Launch gateway preview in a visible PowerShell window (non-blocking)
+        try:
+            ws.launch_gateway_preview()
+        except Exception:
+            pass
         self._finish_ok()
 
     def _finish_ok(self):
