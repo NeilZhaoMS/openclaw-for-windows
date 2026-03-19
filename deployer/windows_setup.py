@@ -532,6 +532,7 @@ class WindowsSetup:
                 self._add_defender_exclusions([
                     self.node_dir,                      # ~/.openclaw-node (node + node_modules)
                     Path.home() / ".openclaw",          # config, skills, compile-cache
+                    Path.home() / ".openclaw-git",      # PortableGit
                     Path.home() / ".microclaw",         # Electron desktop client
                 ])
 
