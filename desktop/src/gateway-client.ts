@@ -54,6 +54,8 @@ export type GatewayClientOptions = {
   onEvent?: (evt: GatewayEventFrame) => void;
   onConnected?: (hello: Record<string, unknown>) => void;
   onDisconnected?: (reason: string) => void;
+  /** Called when the connect handshake fails due to an auth/token error. */
+  onAuthError?: (message: string) => void;
 };
 
 // ── Client ──────────────────────────────────────────────────────────────
@@ -246,10 +248,12 @@ export class GatewayClient {
       })
       .catch((err) => {
         console.error("[gateway-client] connect handshake failed:", err.message);
-        // Don't reconnect for auth errors — they won't resolve on retry
+        // Don't reconnect for auth errors — they won't resolve on retry.
+        // Instead, notify the caller so it can kill the stale gateway and restart.
         const isAuthError = /unauthorized|token.*mismatch|rate.limited/i.test(err.message);
         if (isAuthError) {
           this.closed = true; // prevent auto-reconnect
+          this.opts.onAuthError?.(err.message);
         }
         this.ws?.close();
       });

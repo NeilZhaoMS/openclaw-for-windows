@@ -733,12 +733,34 @@ class WindowsSetup:
 
             r = self._run(
                 [npm, "install", "-g", f"openclaw@{tag}",
+                 "--prefix", str(self.node_dir),
                  "--loglevel", "warn"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=900, env=env,
             )
             if r.returncode == 0:
                 self.log.success("OpenClaw installed on Windows")
+                # Verify the entry file actually landed where we expect
+                for _p in [
+                    self.node_dir / "node_modules" / "openclaw" / "openclaw.mjs",
+                    self.node_dir / "lib" / "node_modules" / "openclaw" / "openclaw.mjs",
+                    self.node_dir / "node_modules" / "openclaw" / "dist" / "index.js",
+                    self.node_dir / "lib" / "node_modules" / "openclaw" / "dist" / "index.js",
+                ]:
+                    if _p.exists():
+                        self.log.debug(f"  Entry verified: {_p}")
+                        break
+                else:
+                    self.log.warn(f"  openclaw entry file not found under {self.node_dir} — npm may have used a different prefix")
+                    # Log npm prefix for diagnostics
+                    try:
+                        _r = self._run(
+                            [npm, "config", "get", "prefix"],
+                            capture_output=True, text=True, timeout=10, env=env,
+                        )
+                        self.log.warn(f"  npm prefix = {_r.stdout.strip()}")
+                    except Exception:
+                        pass
                 self._register_rollback_openclaw(npm, env)
                 return True
             # npm warnings (EBADENGINE etc.) may still succeed
@@ -769,6 +791,10 @@ class WindowsSetup:
         entry = self.node_dir / "node_modules" / "openclaw" / "openclaw.mjs"
         if not entry.exists():
             entry = self.node_dir / "node_modules" / "openclaw" / "dist" / "index.js"
+        if not entry.exists():
+            entry = self.node_dir / "lib" / "node_modules" / "openclaw" / "openclaw.mjs"
+        if not entry.exists():
+            entry = self.node_dir / "lib" / "node_modules" / "openclaw" / "dist" / "index.js"
         if not node.exists() or not entry.exists():
             self.log.info("  Node or openclaw entry not found — skipping warmup")
             return True

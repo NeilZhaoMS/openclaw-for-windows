@@ -529,6 +529,8 @@ function extractText(message: unknown): string | null {
   return null;
 }
 
+let wsAuthRestartInProgress = false;
+
 function connectGatewayWs(): void {
   gwClient?.stop();
 
@@ -537,6 +539,7 @@ function connectGatewayWs(): void {
     token: gatewayToken,
     onConnected: (hello) => {
       console.log("[gateway-ws] connected");
+      wsAuthRestartInProgress = false;
       // Sync the status indicator — fixes "timeout" showing while WS is actually connected
       if (gatewayStatus !== "running") {
         gatewayStatus = "running";
@@ -551,6 +554,26 @@ function connectGatewayWs(): void {
     onDisconnected: (reason) => {
       console.log(`[gateway-ws] disconnected: ${reason}`);
       mainWindow?.webContents.send("gateway:ws-disconnected", reason);
+    },
+    onAuthError: (message) => {
+      // A stale gateway (from a previous install / scheduled task) is running
+      // with a different token. Kill it and restart with our token.
+      console.log(`[gateway-ws] auth error: ${message} — killing stale gateway`);
+      mainWindow?.webContents.send("gateway:log", `[warn] 网关认证失败 (token 不匹配)，正在重启…`);
+      if (!wsAuthRestartInProgress) {
+        wsAuthRestartInProgress = true;
+        stopGatewayProcess();
+        setTimeout(async () => {
+          try {
+            await startGateway();
+          } catch (err: any) {
+            console.error("[gateway-ws] restart after auth error failed:", err);
+            mainWindow?.webContents.send("gateway:log", `[error] 网关重启失败: ${err?.message || err}`);
+          } finally {
+            wsAuthRestartInProgress = false;
+          }
+        }, 1500);
+      }
     },
     onEvent: (evt) => {
       if (evt.event === "chat") {
