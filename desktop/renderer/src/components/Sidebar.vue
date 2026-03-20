@@ -2,7 +2,7 @@
   <aside class="sidebar">
     <!-- Brand header -->
     <div class="sidebar-brand">
-      <div class="brand-logo">⚡</div>
+      <div class="brand-logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
       <span class="brand-name">MicroClaw</span>
     </div>
 
@@ -12,7 +12,7 @@
     <div class="menu-section">
       <div class="menu-section-header" @click="tasksExpanded = !tasksExpanded">
         <div class="menu-section-left">
-          <span class="menu-section-icon">📋</span>
+          <span class="menu-section-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
           <span class="menu-section-title">我的任务</span>
         </div>
         <span class="menu-section-arrow" :class="{ expanded: tasksExpanded }">‹</span>
@@ -82,7 +82,7 @@
     <div class="menu-section disabled">
       <div class="menu-section-header disabled">
         <div class="menu-section-left">
-          <span class="menu-section-icon">🔒</span>
+          <span class="menu-section-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
           <span class="menu-section-title">能力中心</span>
         </div>
       </div>
@@ -105,7 +105,7 @@
           </div>
         </div>
         <button class="settings-btn" @click="router.push('/settings')" title="设置">
-          ⚙
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         </button>
       </div>
     </div>
@@ -164,7 +164,7 @@ function deleteSession(key: string) {
   min-width: var(--sidebar-width);
   height: 100vh;
   background: var(--bg-secondary);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-light);
   display: flex;
   flex-direction: column;
   user-select: none;
@@ -175,43 +175,46 @@ function deleteSession(key: string) {
 .sidebar-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 20px 20px 8px;
+  gap: 11px;
+  padding: 24px 22px 10px;
 }
 
 .brand-logo {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #2563eb, #3b82f6);
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #2563eb, #4f8ef7);
   display: grid;
   place-items: center;
-  font-size: 16px;
+  font-size: 17px;
   color: #fff;
   flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
 }
 
 .brand-name {
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
   color: var(--text-primary);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.04em;
 }
 
 .sidebar-label {
-  padding: 16px 20px 8px;
-  font-size: 12px;
+  padding: 20px 22px 10px;
+  font-size: 10px;
   color: var(--text-muted);
-  font-weight: 500;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
 /* ── Menu section ── */
 .menu-section {
-  margin: 0 12px;
+  margin: 0 14px;
 }
 
 .menu-section.disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   pointer-events: none;
 }
 
@@ -219,10 +222,10 @@ function deleteSession(key: string) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 8px;
+  padding: 10px 10px;
   cursor: pointer;
-  border-radius: 8px;
-  transition: background 0.12s;
+  border-radius: 10px;
+  transition: background 0.15s;
 }
 
 .menu-section-header:hover:not(.disabled) {
@@ -236,13 +239,15 @@ function deleteSession(key: string) {
 .menu-section-left {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
 }
 
 .menu-section-icon {
-  font-size: 16px;
   width: 22px;
-  text-align: center;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
@@ -250,6 +255,7 @@ function deleteSession(key: string) {
   font-size: 14px;
   font-weight: 600;
   color: var(--text-primary);
+  letter-spacing: -0.01em;
 }
 
 .menu-section-arrow {
@@ -265,7 +271,7 @@ function deleteSession(key: string) {
 
 /* ── Menu section body ── */
 .menu-section-body {
-  padding: 0 4px 8px;
+  padding: 2px 4px 10px;
 }
 
 /* ── New task button ── */
@@ -275,21 +281,23 @@ function deleteSession(key: string) {
   justify-content: center;
   gap: 6px;
   width: 100%;
-  padding: 10px 12px;
-  margin-bottom: 8px;
-  background: var(--accent-subtle);
+  padding: 11px 14px;
+  margin-bottom: 10px;
+  background: var(--bg-tertiary);
   color: var(--accent);
-  border: 1px dashed var(--accent);
-  border-radius: 8px;
+  border: 1.5px dashed var(--border);
+  border-radius: 10px;
   font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   cursor: pointer;
   transition: all 0.15s;
   font-family: inherit;
 }
 
 .new-task-btn:hover {
-  background: var(--accent-light);
+  background: var(--accent-subtle);
+  border-color: var(--accent);
 }
 
 .new-task-icon {
@@ -300,19 +308,19 @@ function deleteSession(key: string) {
 
 /* ── Session groups ── */
 .session-group {
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .session-group-header {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px 4px;
-  font-size: 11px;
-  font-weight: 600;
+  padding: 8px 10px 5px;
+  font-size: 10px;
+  font-weight: 700;
   color: var(--text-muted);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
 }
 
 .session-group-dot {
@@ -335,7 +343,7 @@ function deleteSession(key: string) {
   color: #fff;
   font-size: 10px;
   font-weight: 700;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 10px;
   min-width: 18px;
   text-align: center;
@@ -347,12 +355,14 @@ function deleteSession(key: string) {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 9px 11px;
   cursor: pointer;
-  border-radius: 6px;
-  transition: background 0.12s;
+  border-radius: 9px;
+  transition: background 0.15s;
   font-size: 13px;
+  font-weight: 450;
   color: var(--text-secondary);
+  letter-spacing: -0.005em;
 }
 
 .session-item:hover {
@@ -363,6 +373,7 @@ function deleteSession(key: string) {
 .session-item.selected {
   background: var(--accent-subtle);
   color: var(--accent);
+  font-weight: 500;
 }
 
 .session-bullet {
@@ -410,11 +421,11 @@ function deleteSession(key: string) {
 }
 
 .empty-hint {
-  padding: 20px 8px;
+  padding: 24px 10px;
   text-align: center;
   color: var(--text-muted);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.7;
 }
 
 /* ── Spacer ── */
@@ -424,30 +435,31 @@ function deleteSession(key: string) {
 
 /* ── Footer: User card ── */
 .sidebar-footer {
-  border-top: 1px solid var(--border);
-  padding: 12px;
+  border-top: 1px solid var(--border-light);
+  padding: 14px;
 }
 
 .user-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px;
-  background: var(--bg-primary);
-  border-radius: 10px;
+  gap: 11px;
+  padding: 12px;
+  background: var(--bg-tertiary);
+  border-radius: 14px;
 }
 
 .user-avatar {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #f59e0b, #f97316);
+  background: linear-gradient(135deg, #2563eb, #60a5fa);
   color: #fff;
   display: grid;
   place-items: center;
   font-size: 14px;
   font-weight: 700;
   flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.2);
 }
 
 .user-info {
@@ -462,21 +474,22 @@ function deleteSession(key: string) {
   display: flex;
   align-items: center;
   gap: 6px;
+  letter-spacing: -0.01em;
 }
 
 .user-badge {
   font-size: 10px;
   font-weight: 500;
-  color: var(--text-muted);
-  background: var(--bg-tertiary);
-  padding: 1px 6px;
-  border-radius: 4px;
+  color: var(--accent);
+  background: var(--accent-subtle);
+  padding: 2px 7px;
+  border-radius: 6px;
 }
 
 .user-points {
   font-size: 11px;
   color: var(--success);
-  margin-top: 2px;
+  margin-top: 3px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -490,20 +503,20 @@ function deleteSession(key: string) {
 }
 
 .settings-btn {
-  padding: 6px;
+  padding: 7px;
   border: none;
   background: transparent;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 16px;
   color: var(--text-muted);
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.15s, color 0.15s;
   flex-shrink: 0;
   line-height: 1;
 }
 
 .settings-btn:hover {
-  background: var(--bg-tertiary);
+  background: var(--bg-secondary);
   color: var(--text-secondary);
 }
 </style>

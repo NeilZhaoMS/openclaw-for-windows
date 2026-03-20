@@ -24,7 +24,7 @@
 
       <!-- Empty state -->
       <div v-else-if="chatStore.messages.length === 0 && !chatStore.streaming" class="chat-empty">
-        <div class="chat-empty__logo">⚡</div>
+        <div class="chat-empty__logo"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
         <div class="chat-empty__title">MicroClaw</div>
         <div class="chat-empty__hint">输入指令开始新任务</div>
       </div>
@@ -48,7 +48,7 @@
                 @click="copyMessage(getMessageText(msg))"
                 :title="copyTooltip"
               >
-                {{ justCopied ? '✓' : '⎘' }}
+                {{ justCopied ? '✓' : '' }}<svg v-if="!justCopied" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               </button>
               <div
                 v-if="group.normalizedRole === 'assistant'"
@@ -325,9 +325,9 @@ function handleThreadClick(e: MouseEvent) {
 
 /* ── Header ── */
 .chat-header {
-  height: 48px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--border);
+  height: 54px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border-light);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -342,9 +342,10 @@ function handleThreadClick(e: MouseEvent) {
 }
 
 .chat-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--text-primary);
+  letter-spacing: -0.02em;
 }
 
 .chat-session-key {
@@ -362,18 +363,21 @@ function handleThreadClick(e: MouseEvent) {
 }
 
 .header-btn {
-  padding: 4px 12px;
+  padding: 5px 14px;
   font-size: 12px;
-  color: var(--accent);
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
   cursor: pointer;
   transition: all 0.15s;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .header-btn:hover:not(:disabled) {
   background: var(--accent-subtle);
+  color: var(--accent);
   border-color: var(--accent);
 }
 
@@ -387,7 +391,7 @@ function handleThreadClick(e: MouseEvent) {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 20px 16px;
+  padding: 24px 20px;
   min-height: 0;
 }
 
@@ -403,26 +407,28 @@ function handleThreadClick(e: MouseEvent) {
 }
 
 .chat-empty__logo {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  background: linear-gradient(135deg, #2563eb, #3b82f6);
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #2563eb, #4f8ef7);
   display: grid;
   place-items: center;
-  font-size: 28px;
-  margin-bottom: 4px;
+  font-size: 30px;
+  margin-bottom: 8px;
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.2);
 }
 
 .chat-empty__title {
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 700;
   color: var(--text-primary);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.04em;
 }
 
 .chat-empty__hint {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-muted);
+  font-weight: 400;
 }
 
 /* ── Chat Group (Slack-style) ── */
@@ -459,7 +465,7 @@ function handleThreadClick(e: MouseEvent) {
 .chat-avatar {
   width: 36px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
   font-weight: 600;
@@ -485,11 +491,12 @@ function handleThreadClick(e: MouseEvent) {
   display: inline-block;
   background: var(--bg-secondary);
   border: 1px solid var(--border-light);
-  border-radius: 12px;
-  padding: 10px 14px;
+  border-radius: 14px;
+  padding: 12px 16px;
   max-width: 100%;
   word-wrap: break-word;
   transition: border-color 0.15s;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.02);
 }
 
 .chat-bubble.has-copy {
@@ -500,7 +507,8 @@ function handleThreadClick(e: MouseEvent) {
   background: var(--msg-user-bg);
   color: var(--msg-user-text);
   border-color: var(--msg-user-bg);
-  border-radius: 12px 4px 12px 12px;
+  border-radius: 14px 4px 14px 14px;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.15);
 }
 
 .chat-bubble.streaming {
@@ -559,10 +567,11 @@ function handleThreadClick(e: MouseEvent) {
 /* ── Chat text / Markdown ── */
 .chat-text {
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.65;
   word-wrap: break-word;
   overflow-wrap: break-word;
   color: var(--text-primary);
+  font-weight: 400;
 }
 
 .chat-text--user {
@@ -743,15 +752,15 @@ function handleThreadClick(e: MouseEvent) {
   align-items: center;
   background: var(--bg-secondary);
   border: 1px solid var(--border);
-  border-radius: 24px;
-  padding: 4px 4px 4px 18px;
+  border-radius: 28px;
+  padding: 5px 5px 5px 20px;
   box-shadow: var(--card-shadow);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 .chat-compose__wrapper:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-subtle);
+  box-shadow: 0 0 0 3px var(--accent-subtle), var(--card-shadow);
 }
 
 .chat-compose__wrapper textarea {
@@ -781,15 +790,15 @@ function handleThreadClick(e: MouseEvent) {
 }
 
 .compose-circle-btn {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   border-radius: 50%;
   border: none;
   display: grid;
   place-items: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s, color 0.15s, transform 0.1s;
   font-family: inherit;
 }
 
@@ -801,11 +810,13 @@ function handleThreadClick(e: MouseEvent) {
 .compose-circle-btn.send.active {
   background: var(--accent);
   color: #fff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
 }
 
 .compose-circle-btn.send:hover:not(:disabled) {
   background: var(--accent);
   color: #fff;
+  transform: scale(1.04);
 }
 
 .compose-circle-btn.send:disabled {
@@ -827,5 +838,7 @@ function handleThreadClick(e: MouseEvent) {
   font-size: 11px;
   color: var(--text-muted);
   margin-top: 8px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
 }
 </style>

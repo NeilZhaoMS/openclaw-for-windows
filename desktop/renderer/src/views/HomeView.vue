@@ -42,7 +42,7 @@
       <!-- Explore skills card -->
       <div class="explore-card">
         <div class="explore-left">
-          <div class="explore-icon">📦</div>
+          <div class="explore-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg></div>
           <div class="explore-text">
             <div class="explore-title">探索发现更多任务与技能</div>
             <div class="explore-desc">加载电商选品情报、自动周报等模块，释放自动化生产力。</div>
@@ -58,7 +58,7 @@
 
       <!-- Prompt hint -->
       <div class="prompt-hint">
-        会于需要 MicroClaw 为您处理什么工作？
+        需要 MicroClaw 为您处理什么工作？
       </div>
     </div>
 
@@ -153,10 +153,11 @@ async function handleSend() {
 }
 
 .recommend-badge {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   color: var(--accent);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
 .recommend-actions {
@@ -166,46 +167,52 @@ async function handleSend() {
 }
 
 .deploy-btn {
-  padding: 8px 24px;
+  padding: 10px 28px;
   background: var(--accent);
   color: #fff;
   border: none;
-  border-radius: 8px;
+  border-radius: 10px;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background 0.15s, transform 0.1s;
   font-family: inherit;
+  letter-spacing: -0.01em;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
 }
 
 .deploy-btn:hover {
   background: var(--accent-hover);
+  transform: translateY(-1px);
 }
 
 .bonus-tag {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--accent);
   background: var(--accent-subtle);
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-weight: 500;
+  padding: 5px 12px;
+  border-radius: 8px;
+  font-weight: 700;
   white-space: nowrap;
+  letter-spacing: -0.01em;
 }
 
 .recommend-title {
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
   color: var(--text-primary);
   margin-bottom: 10px;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.04em;
+  line-height: 1.2;
 }
 
 .recommend-desc {
   font-size: 14px;
   color: var(--text-secondary);
-  line-height: 1.7;
+  line-height: 1.75;
   margin-bottom: 20px;
   max-width: 640px;
+  font-weight: 400;
 }
 
 .recommend-filters {
