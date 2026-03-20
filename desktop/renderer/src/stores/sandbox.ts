@@ -24,8 +24,8 @@ export const useSandboxStore = defineStore("sandbox", () => {
   async function loadRules() {
     loading.value = true;
     try {
-      const result: DirectoryRule[] = await window.openclaw.sandbox.queryRules();
-      rules.value = result;
+      const result = await window.openclaw.sandbox.queryRules();
+      rules.value = result as DirectoryRule[];
     } catch {
       rules.value = [];
     } finally {
@@ -34,8 +34,8 @@ export const useSandboxStore = defineStore("sandbox", () => {
   }
 
   async function loadDefaults() {
-    const defaults: DirectoryRule[] = await window.openclaw.sandbox.getDefaultDirs();
-    rules.value = defaults.map((d) => ({ ...d, isDefault: true }));
+    const defaults = await window.openclaw.sandbox.getDefaultDirs();
+    rules.value = (defaults as DirectoryRule[]).map((d) => ({ ...d, isDefault: true }));
   }
 
   async function saveRules() {

@@ -180,7 +180,7 @@ const form = reactive({
 onMounted(async () => {
   // Pre-load default sandbox directories
   try {
-    const defaults: SandboxRule[] = await window.openclaw.sandbox.getDefaultDirs();
+    const defaults = await window.openclaw.sandbox.getDefaultDirs() as SandboxRule[];
     sandboxRules.value = defaults.map((d) => ({ ...d, isDefault: true }));
   } catch {
     // Sandboxie not installed or not available — use fallback
@@ -213,14 +213,6 @@ async function addSandboxDir() {
     sandboxRules.value.push({ path: dirPath, access: "rw" });
   }
 }
-
-const form = reactive({
-  mirror: "default",
-  provider: "anthropic",
-  apiKey: "",
-  baseUrl: "",
-  modelName: "",
-});
 
 async function saveAndFinish() {
   errorMsg.value = "";
