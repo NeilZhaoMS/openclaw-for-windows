@@ -10,7 +10,7 @@ import { verifySkillIntegrity, generateAndSignSnapshot, getSkillSourceDirs, type
 import {
   queryDirectoryRules, setDirectoryRules, addDirectoryRule,
   removeDirectoryRule, isSandboxieInstalled, getSbieIniPath,
-  getDefaultDirectories, type DirectoryRule,
+  getDefaultDirectories, validateRule, type DirectoryRule,
 } from "./sandbox-config";
 
 // Disable GPU on RDP sessions / headless VMs where GPU DLLs are missing.
@@ -958,6 +958,10 @@ function registerIpcHandlers(): void {
   ipcMain.handle("sandbox:is-installed", () => isSandboxieInstalled());
   ipcMain.handle("sandbox:get-sbie-path", () => getSbieIniPath());
   ipcMain.handle("sandbox:get-default-dirs", () => getDefaultDirectories());
+
+  ipcMain.handle("sandbox:validate-rule", (_event, rule: DirectoryRule) => {
+    return validateRule(rule);
+  });
 
   ipcMain.handle("sandbox:query-rules", async (_event, boxName?: string) => {
     return await queryDirectoryRules(boxName);

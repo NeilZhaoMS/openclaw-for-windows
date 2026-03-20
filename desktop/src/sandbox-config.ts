@@ -50,6 +50,33 @@ const SANDBOXIE_INI_PATH = "C:\\Windows\\Sandboxie.ini";
 /** Internal paths that must remain in the INI but are hidden from the UI. */
 const HIDDEN_PATHS = new Set([SANDBOXIE_INI_PATH.toLowerCase()]);
 
+/**
+ * Ancestor directories of Sandboxie.ini.  Setting any of these to
+ * ReadFilePath or ClosedFilePath would block our ability to write back
+ * config changes, so we must prevent that.
+ */
+const INI_ANCESTOR_DIRS = [
+  "c:\\",
+  "c:\\windows",
+  "c:\\windows\\",
+].map((p) => p.toLowerCase());
+
+function isAncestorOfIni(dirPath: string): boolean {
+  const norm = dirPath.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+  return INI_ANCESTOR_DIRS.includes(norm) || INI_ANCESTOR_DIRS.includes(norm + "\\");
+}
+
+/**
+ * Validate a rule.  Returns an error message string if the rule is
+ * dangerous (would lock out config access), or null if it's safe.
+ */
+export function validateRule(rule: DirectoryRule): string | null {
+  if (rule.access !== "rw" && isAncestorOfIni(rule.path)) {
+    return `不能将 ${rule.path} 设为只读或拒绝访问，否则将无法修改沙盒配置`;
+  }
+  return null;
+}
+
 /** Sandboxie.ini uses UTF-16 LE with BOM. */
 function readIniFile(): string {
   const buf = fs.readFileSync(SANDBOXIE_INI_PATH);
@@ -244,6 +271,10 @@ export async function setDirectoryRules(
   rules: DirectoryRule[],
   boxName = DEFAULT_BOX
 ): Promise<void> {
+  for (const rule of rules) {
+    const err = validateRule(rule);
+    if (err) throw new Error(err);
+  }
   writeRulesToIni(boxName, rules);
 }
 
@@ -254,6 +285,8 @@ export async function addDirectoryRule(
   rule: DirectoryRule,
   boxName = DEFAULT_BOX
 ): Promise<void> {
+  const err = validateRule(rule);
+  if (err) throw new Error(err);
   const existing = parseRulesFromIni(boxName);
   // Avoid duplicates
   if (existing.some((r) => r.path === rule.path && r.access === rule.access)) return;
