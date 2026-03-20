@@ -106,6 +106,19 @@ interface OpenClawAPI {
   shell: {
     openExternal(url: string): Promise<void>;
   };
+  sandbox: {
+    isInstalled(): Promise<boolean>;
+    getSbiePath(): Promise<string | null>;
+    getDefaultDirs(): Promise<{ path: string; access: string; isDefault?: boolean }[]>;
+    queryRules(boxName?: string): Promise<{ path: string; access: string }[]>;
+    setRules(rules: { path: string; access: string }[], boxName?: string): Promise<void>;
+    addRule(rule: { path: string; access: string }, boxName?: string): Promise<void>;
+    removeRule(rulePath: string, boxName?: string): Promise<void>;
+    browseDirectory(): Promise<string | null>;
+  };
+  usage: {
+    getStats(): Promise<any>;
+  };
 }
 
 interface Window {

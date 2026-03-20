@@ -450,6 +450,92 @@
       </div>
 
       <!-- Workspace -->
+      <div v-if="activeSection === 'sandbox'" class="section">
+        <div class="section-label">工作区权限</div>
+        <p class="sandbox-desc">
+          指定 MicroClaw 可访问的本地目录，并设置精细的读写隔离策略。
+        </p>
+
+        <!-- Not installed warning -->
+        <div v-if="!sandboxStore.installed" class="card-group">
+          <div class="card-row no-border placeholder-row">
+            <span class="placeholder-text" style="color: var(--danger)">
+              未检测到 Sandboxie 安装，无法配置文件权限。
+            </span>
+          </div>
+        </div>
+
+        <!-- Loading -->
+        <div v-else-if="sandboxStore.loading" class="card-group">
+          <div class="card-row no-border placeholder-row">
+            <span class="placeholder-text">正在加载权限配置…</span>
+          </div>
+        </div>
+
+        <!-- Rules list -->
+        <template v-else>
+          <div class="card-group" v-if="sandboxStore.rules.length">
+            <div
+              v-for="(rule, idx) in sandboxStore.rules"
+              :key="rule.path"
+              class="card-row sandbox-rule-row"
+              :class="{ 'no-border': idx === sandboxStore.rules.length - 1 }"
+            >
+              <div class="sandbox-rule-info">
+                <div class="sandbox-rule-header">
+                  <span class="sandbox-folder-icon">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5a1 1 0 011-1h4l2 2h6a1 1 0 011 1v8a1 1 0 01-1 1H3a1 1 0 01-1-1V5z"/></svg>
+                  </span>
+                  <span class="sandbox-dir-name">{{ rule.path.split('\\').pop() }}</span>
+                  <span v-if="rule.isDefault" class="badge badge-blue" style="font-size:11px; padding:2px 8px">默认推荐</span>
+                </div>
+                <div class="sandbox-dir-path">{{ rule.path }}</div>
+                <div class="sandbox-rule-status">
+                  <span class="sandbox-status-dot" :class="{
+                    'status-rw': rule.access === 'rw',
+                    'status-r': rule.access === 'r',
+                    'status-deny': rule.access === 'deny',
+                  }"></span>
+                  <span class="sandbox-status-text">
+                    当前状态: {{ rule.access === 'rw' ? '将授予完整读写权限' : rule.access === 'r' ? '将授予只读权限' : '将拒绝所有访问' }}
+                  </span>
+                </div>
+              </div>
+              <div class="sandbox-rule-actions">
+                <el-select
+                  :model-value="rule.access"
+                  @change="(val: string) => updateSandboxAccess(rule.path, val)"
+                  size="small"
+                  style="width: 170px"
+                >
+                  <el-option label="读写均允许 (R/W)" value="rw" />
+                  <el-option label="只读 (R)" value="r" />
+                  <el-option label="拒绝访问 (Deny)" value="deny" />
+                </el-select>
+                <button class="sandbox-remove-btn" @click="removeSandboxDirectory(rule.path)" title="移除">
+                  <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div v-else class="card-group">
+            <div class="card-row no-border placeholder-row">
+              <span class="placeholder-text">暂无已配置的目录权限</span>
+            </div>
+          </div>
+
+          <div class="sandbox-bottom-bar">
+            <el-button text @click="addSandboxDirectory">
+              <span style="margin-right:4px">+</span> 添加新目录
+            </el-button>
+            <el-button type="primary" @click="saveSandboxRules" :loading="sandboxSaving">
+              保存权限配置
+            </el-button>
+          </div>
+        </template>
+      </div>
+
+      <!-- Workspace -->
       <div v-if="activeSection === 'workspace'" class="section">
         <div class="section-label">工作区</div>
         <div class="card-group">
@@ -500,12 +586,14 @@ import { ref, reactive, onMounted, watch, computed, nextTick } from "vue";
 import { useRouter } from "vue-router";
 import { useGatewayStore } from "@/stores/gateway";
 import { useChatStore } from "@/stores/chat";
+import { useSandboxStore, type AccessLevel } from "@/stores/sandbox";
 import { ElMessage, ElMessageBox } from "element-plus";
 import microclawLogo from "../../../assets/microclaw.png";
 
 const router = useRouter();
 const gateway = useGatewayStore();
 const chatStore = useChatStore();
+const sandboxStore = useSandboxStore();
 
 const logBoxRef = ref<HTMLElement | null>(null);
 
@@ -677,6 +765,7 @@ const svg = {
   usage: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="12" width="3" height="5" rx="1"/><rect x="8.5" y="8" width="3" height="9" rx="1"/><rect x="14" y="4" width="3" height="13" rx="1"/></svg>`,
   models: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="7" r="3"/><path d="M4 17c0-3.314 2.686-5 6-5s6 1.686 6 5"/><circle cx="15" cy="5" r="1.5"/><circle cx="5" cy="5" r="1.5"/></svg>`,
   skills: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2.5a2 2 0 0 1 2.83 2.83l-9.9 9.9-3.54.71.71-3.54 9.9-9.9z"/></svg>`,
+  sandbox: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2L3 6v5c0 4.4 3 7.5 7 9 4-1.5 7-4.6 7-9V6l-7-4z"/><path d="M7.5 10l2 2 3.5-4"/></svg>`,
   workspace: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6l7-3 7 3v10l-7 3-7-3V6z"/><path d="M10 3v14M3 6l7 4 7-4"/></svg>`,
   privacy: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="9" width="12" height="9" rx="2"/><path d="M7 9V6a3 3 0 0 1 6 0v3"/><circle cx="10" cy="14" r="1" fill="currentColor" stroke="none"/></svg>`,
   about: `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 9v5"/><circle cx="10" cy="6.5" r="0.75" fill="currentColor" stroke="none"/></svg>`,
@@ -688,6 +777,7 @@ const menuItems = [
   { id: "usage", label: "用量", color: "#34c759", svg: svg.usage },
   { id: "models", label: "模型", color: "#007aff", svg: svg.models },
   { id: "skills", label: "技能", color: "#ff9500", svg: svg.skills },
+  { id: "sandbox", label: "权限", color: "#5ac8fa", svg: svg.sandbox },
   { id: "workspace", label: "工作区", color: "#64748b", svg: svg.workspace },
   { id: "privacy", label: "隐私", color: "#ff3b30", svg: svg.privacy },
   { id: "about", label: "关于", color: "#5856d6", svg: svg.about },
@@ -735,6 +825,9 @@ watch(() => settings.accentColor, (v) => {
 watch(activeSection, (v) => {
   if (v === "usage" && !usageData.value && !usageLoading.value) {
     loadUsage();
+  }
+  if (v === "sandbox" && !sandboxStore.loading && sandboxStore.rules.length === 0) {
+    loadSandboxRules();
   }
 });
 
@@ -980,6 +1073,53 @@ async function saveBraveApiKey() {
 
 function openExternal(url: string) {
   window.openclaw.shell.openExternal(url);
+}
+
+// --- Sandbox permissions ---
+const sandboxSaving = ref(false);
+
+const accessLabels: Record<string, string> = {
+  rw: "读写均允许 (R/W)",
+  r: "只读 (R)",
+  deny: "拒绝访问 (Deny)",
+};
+
+async function loadSandboxRules() {
+  await sandboxStore.checkInstalled();
+  if (sandboxStore.installed) {
+    await sandboxStore.loadRules();
+    // If no rules exist, load defaults
+    if (sandboxStore.rules.length === 0) {
+      await sandboxStore.loadDefaults();
+    }
+  }
+}
+
+async function saveSandboxRules() {
+  sandboxSaving.value = true;
+  try {
+    await sandboxStore.saveRules();
+    ElMessage.success("权限配置已保存");
+  } catch (err: any) {
+    ElMessage.error("权限配置保存失败: " + (err.message || err));
+  } finally {
+    sandboxSaving.value = false;
+  }
+}
+
+async function addSandboxDirectory() {
+  const dirPath = await window.openclaw.sandbox.browseDirectory();
+  if (dirPath) {
+    sandboxStore.addRule(dirPath, "rw");
+  }
+}
+
+function removeSandboxDirectory(dirPath: string) {
+  sandboxStore.removeRule(dirPath);
+}
+
+function updateSandboxAccess(dirPath: string, access: string) {
+  sandboxStore.updateAccess(dirPath, access as any);
 }
 
 async function reconnectGateway() {
@@ -1497,5 +1637,125 @@ async function clearChatHistory() {
 .model-usage-info .row-sub {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+/* ── Sandbox permissions ── */
+.sandbox-desc {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 16px;
+  line-height: 1.6;
+}
+
+.sandbox-rule-row {
+  align-items: flex-start;
+  padding: 16px;
+  gap: 16px;
+}
+
+.sandbox-rule-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sandbox-rule-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sandbox-folder-icon {
+  width: 20px;
+  height: 20px;
+  color: var(--accent, #5ac8fa);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+.sandbox-folder-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.sandbox-dir-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sandbox-dir-path {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-left: 28px;
+}
+
+.sandbox-rule-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 28px;
+  margin-top: 2px;
+}
+
+.sandbox-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.sandbox-status-dot.status-rw {
+  background: #34c759;
+}
+
+.sandbox-status-dot.status-r {
+  background: #ff9500;
+}
+
+.sandbox-status-dot.status-deny {
+  background: #ff3b30;
+}
+
+.sandbox-status-text {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.sandbox-rule-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sandbox-remove-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  color: var(--text-muted);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  transition: color 0.15s, background 0.15s;
+}
+
+.sandbox-remove-btn:hover {
+  color: var(--danger, #ff3b30);
+  background: rgba(255, 59, 48, 0.08);
+}
+
+.sandbox-bottom-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 16px;
 }
 </style>
