@@ -1868,20 +1868,16 @@ class WindowsSetup:
     def _configure_sandbox_via_sbie_ini(self, sbie_ini_exe: Path) -> bool:
         """Configure sandbox using SbieIni.exe (communicates with SbieSvc)."""
         box = "MicroClaw"
-        desktop_exe = str(DEFAULT_DESKTOP_DIR / "MicroClawDesktop.exe")
-        node_dir = str(self.node_dir)
-        openclaw_dir = str(Path.home() / ".openclaw")
-
         settings = [
             ("set", box, "Enabled", "y"),
-            ("set", box, "AutoRecover", "y"),
-            ("set", box, "BlockNetworkFiles", "n"),
+            ("set", box, "BlockNetworkFiles", "y"),
             ("set", box, "ConfigLevel", "10"),
-            ("set", box, "BorderColor", "#00FFFF,ttl"),
-            ("append", box, "RecoverFolder", "%Desktop%"),
-            ("append", box, "OpenFilePath", desktop_exe),
-            ("append", box, "OpenFilePath", node_dir),
-            ("append", box, "OpenFilePath", openclaw_dir),
+            ("set", box, "BorderColor", "#02f6f6,ttl"),
+            ("append", box, "Template", "AutoRecoverIgnore"),
+            ("append", box, "Template", "LingerPrograms"),
+            ("set", box, "UseFileDeleteV2", "y"),
+            ("set", box, "UseRegDeleteV2", "y"),
+            ("set", box, "OpenFilePath", r"C:\Windows\Sandboxie.ini"),
         ]
 
         all_ok = True
@@ -1898,7 +1894,7 @@ class WindowsSetup:
 
     def _configure_sandbox_direct(self, ini_path: Path) -> bool:
         """Fallback: write sandbox config directly to Sandboxie.ini."""
-        sandbox_config = """\n[MicroClaw]\nEnabled=y\nAutoRecover=y\nBlockNetworkFiles=n\nConfigLevel=10\nBorderColor=#00FFFF,ttl\nRecoverFolder=%Desktop%\n"""
+        sandbox_config = """\n[MicroClaw]\nEnabled=y\nBlockNetworkFiles=y\nBorderColor=#02f6f6,ttl\nTemplate=AutoRecoverIgnore\nTemplate=LingerPrograms\nConfigLevel=10\nUseFileDeleteV2=y\nUseRegDeleteV2=y\nOpenFilePath=C:\\Windows\\Sandboxie.ini\n"""
         try:
             if ini_path.exists():
                 content = ini_path.read_text(encoding="utf-8-sig")
