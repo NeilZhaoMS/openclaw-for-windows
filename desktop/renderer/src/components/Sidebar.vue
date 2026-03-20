@@ -1,98 +1,113 @@
 <template>
   <aside class="sidebar">
-    <!-- Tab switcher (Apple segmented control) -->
-    <div class="sidebar-tabs">
-      <div class="segmented-control">
-        <button
-          v-for="tab in tabs"
-          :key="tab.id"
-          class="segment-btn"
-          :class="{ active: activeTab === tab.id }"
-          @click="switchTab(tab.id)"
-          :title="tab.label"
-        >
-          {{ tab.label }}
-        </button>
-      </div>
+    <!-- Brand header -->
+    <div class="sidebar-brand">
+      <div class="brand-logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
+      <span class="brand-name">MicroClaw</span>
     </div>
 
-    <!-- Tab content -->
-    <div class="sidebar-content">
-      <!-- Sessions tab (default) -->
-      <div v-if="activeTab === 'sessions'" class="tab-panel">
-        <div class="session-list">
+    <div class="sidebar-label">功能菜单</div>
+
+    <!-- 我的任务 section -->
+    <div class="menu-section">
+      <div class="menu-section-header" @click="tasksExpanded = !tasksExpanded">
+        <div class="menu-section-left">
+          <span class="menu-section-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+          <span class="menu-section-title">我的任务</span>
+        </div>
+        <span class="menu-section-arrow" :class="{ expanded: tasksExpanded }">‹</span>
+      </div>
+
+      <div v-show="tasksExpanded" class="menu-section-body">
+        <!-- New task button -->
+        <button class="new-task-btn" @click="createNewTask">
+          <span class="new-task-icon">+</span>
+          <span>新建任务</span>
+        </button>
+
+        <!-- Active sessions -->
+        <div v-if="activeSessions.length" class="session-group">
+          <div class="session-group-header">
+            <span class="session-group-dot active"></span>
+            <span>执行中 (ACTIVE)</span>
+            <span class="session-group-count">{{ activeSessions.length }}</span>
+          </div>
           <div
-            v-for="s in sessionStore.sortedSessions"
+            v-for="s in activeSessions"
             :key="s.key"
-            class="session-card"
-            :class="{ active: chatStore.sessionKey === s.key }"
+            class="session-item"
+            :class="{ selected: chatStore.sessionKey === s.key }"
             @click="selectSession(s.key)"
           >
-            <div class="session-avatar">{{ s.title.charAt(0) }}</div>
-            <div class="session-info">
-              <div class="session-name">{{ s.title }}</div>
-              <div class="session-preview">{{ s.preview || '暂无消息' }}</div>
-            </div>
+            <span class="session-bullet active">●</span>
+            <span class="session-title">{{ s.title }}</span>
             <button
-              class="session-delete-btn"
+              class="session-delete"
               @click.stop="deleteSession(s.key)"
-              title="删除会话"
+              title="删除"
             >&times;</button>
           </div>
-          <div v-if="sessionStore.sessions.length === 0" class="empty-hint">
-            点击上方按钮开始新对话
+        </div>
+
+        <!-- Stopped sessions -->
+        <div v-if="stoppedSessions.length" class="session-group">
+          <div class="session-group-header">
+            <span class="session-group-dot stopped"></span>
+            <span>已结束 (STOPPED)</span>
+          </div>
+          <div
+            v-for="s in stoppedSessions"
+            :key="s.key"
+            class="session-item"
+            :class="{ selected: chatStore.sessionKey === s.key }"
+            @click="selectSession(s.key)"
+          >
+            <span class="session-bullet stopped">●</span>
+            <span class="session-title">{{ s.title }}</span>
+            <button
+              class="session-delete"
+              @click.stop="deleteSession(s.key)"
+              title="删除"
+            >&times;</button>
           </div>
         </div>
-      </div>
 
-      <!-- IM Channels tab -->
-      <div v-if="activeTab === 'channels'" class="tab-panel">
-        <div class="channel-list">
-          <div
-            v-for="ch in channelStore.channels"
-            :key="ch.id"
-            class="list-item"
-            @click="router.push('/channels')"
-          >
-            <span class="item-icon">{{ ch.icon }}</span>
-            <span class="item-name">{{ ch.name }}</span>
-            <span class="status-dot" :class="ch.connected ? 'online' : 'offline'"></span>
-          </div>
-          <div v-if="channelStore.channels.length === 0" class="empty-hint">
-            暂无消息频道
-          </div>
-        </div>
-      </div>
-
-      <!-- Tasks tab -->
-      <div v-if="activeTab === 'tasks'" class="tab-panel">
-        <div class="task-list">
-          <div
-            v-for="task in taskStore.tasks"
-            :key="task.id"
-            class="list-item"
-            @click="router.push('/tasks')"
-          >
-            <span class="item-icon item-icon-text">时</span>
-            <span class="item-name">{{ task.name }}</span>
-            <span class="status-dot" :class="task.enabled ? 'online' : 'offline'"></span>
-          </div>
-          <div v-if="taskStore.tasks.length === 0" class="empty-hint">
-            暂无定时任务
-          </div>
+        <div v-if="sessionStore.sessions.length === 0" class="empty-hint">
+          点击上方按钮创建第一个任务
         </div>
       </div>
     </div>
 
-    <!-- Bottom: Gateway status + Settings -->
-    <div class="sidebar-footer">
-      <div class="gateway-status" :class="gatewayStatusClass">
-        <span class="status-indicator"></span>
-        <span class="status-text">{{ gatewayStatusLabel }}</span>
+    <!-- 能力中心 (placeholder, not clickable) -->
+    <div class="menu-section disabled">
+      <div class="menu-section-header disabled">
+        <div class="menu-section-left">
+          <span class="menu-section-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+          <span class="menu-section-title">能力中心</span>
+        </div>
       </div>
-      <button class="settings-btn" @click="router.push('/settings')" title="设置">
-        <span class="settings-icon">设置</span>
-      </button>
+    </div>
+
+    <!-- Spacer -->
+    <div class="sidebar-spacer"></div>
+
+    <!-- User card + Settings -->
+    <div class="sidebar-footer">
+      <div class="user-card">
+        <div class="user-avatar">李</div>
+        <div class="user-info">
+          <div class="user-name">
+            李玉辰 <span class="user-badge">体验版</span>
+          </div>
+          <div class="user-points">
+            <span class="points-dot"></span>
+            可用：500 积分
+          </div>
+        </div>
+        <button class="settings-btn" @click="router.push('/settings')" title="设置">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
     </div>
   </aside>
 </template>
@@ -100,66 +115,40 @@
 <script setup lang="ts">
 import { ref, computed } from "vue";
 import { useRouter } from "vue-router";
-import { useAgentStore } from "@/stores/agents";
-import { useChannelStore } from "@/stores/channels";
-import { useTaskStore } from "@/stores/tasks";
 import { useGatewayStore } from "@/stores/gateway";
 import { useChatStore } from "@/stores/chat";
 import { useSessionStore } from "@/stores/sessions";
 
 const router = useRouter();
-const agentStore = useAgentStore();
-const channelStore = useChannelStore();
-const taskStore = useTaskStore();
 const gateway = useGatewayStore();
 const chatStore = useChatStore();
 const sessionStore = useSessionStore();
 
-const tabs = [
-  { id: "sessions", icon: "对", label: "对话" },
-  { id: "channels", icon: "频", label: "消息频道" },
-  { id: "tasks", icon: "时", label: "定时任务" },
-];
+const tasksExpanded = ref(true);
 
-const activeTab = ref("sessions");
+// Sessions active in the last 5 minutes or currently streaming are "ACTIVE"
+const ACTIVE_THRESHOLD = 5 * 60 * 1000;
 
-function switchTab(tabId: string) {
-  activeTab.value = tabId;
-  if (tabId === "sessions") router.push("/chat");
-  else if (tabId === "channels") router.push("/channels");
-  else if (tabId === "tasks") router.push("/tasks");
-}
-
-const gatewayStatusClass = computed(() => ({
-  running: gateway.status === "running",
-  starting: gateway.status === "starting" || gateway.status === "restarting",
-  failed: gateway.status === "failed" || gateway.status === "timeout",
-}));
-
-const gatewayStatusLabel = computed(() => {
-  const labels: Record<string, string> = {
-    stopped: "网关已停止",
-    starting: "网关启动中...",
-    running: "网关运行中",
-    restarting: "网关重启中...",
-    failed: "网关连接失败",
-    stopping: "网关停止中...",
-    timeout: "网关连接超时",
-  };
-  return labels[gateway.status] || `网关: ${gateway.status}`;
+const activeSessions = computed(() => {
+  const now = Date.now();
+  return sessionStore.sortedSessions.filter(
+    (s) => chatStore.streaming && chatStore.sessionKey === s.key
+      || (now - s.updatedAt < ACTIVE_THRESHOLD)
+  );
 });
 
-function selectAgent(agentId: string) {
-  agentStore.currentAgentId = agentId;
-  router.push(`/chat/${agentId}`);
-}
+const stoppedSessions = computed(() => {
+  const now = Date.now();
+  const activeKeys = new Set(activeSessions.value.map((s) => s.key));
+  return sessionStore.sortedSessions.filter((s) => !activeKeys.has(s.key));
+});
 
 function selectSession(key: string) {
   chatStore.switchSession(key);
   router.push("/chat");
 }
 
-function createNewSession() {
+function createNewTask() {
   chatStore.newSession();
   router.push("/chat");
 }
@@ -175,329 +164,359 @@ function deleteSession(key: string) {
   min-width: var(--sidebar-width);
   height: 100vh;
   background: var(--bg-secondary);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-light);
   display: flex;
   flex-direction: column;
   user-select: none;
+  overflow: hidden;
 }
 
-/* Tab bar — Apple segmented control */
-.sidebar-tabs {
-  padding: 14px 14px 10px;
-}
-
-.segmented-control {
+/* ── Brand ── */
+.sidebar-brand {
   display: flex;
-  background: var(--bg-primary);
-  border-radius: 9px;
-  padding: 3px;
-  gap: 2px;
+  align-items: center;
+  gap: 11px;
+  padding: 24px 22px 10px;
 }
 
-.segment-btn {
-  flex: 1;
-  padding: 7px 8px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-secondary);
+.brand-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #2563eb, #4f8ef7);
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  color: #fff;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
+}
+
+.brand-name {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.04em;
+}
+
+.sidebar-label {
+  padding: 20px 22px 10px;
+  font-size: 10px;
+  color: var(--text-muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* ── Menu section ── */
+.menu-section {
+  margin: 0 14px;
+}
+
+.menu-section.disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.menu-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 10px;
   cursor: pointer;
+  border-radius: 10px;
+  transition: background 0.15s;
+}
+
+.menu-section-header:hover:not(.disabled) {
+  background: var(--bg-tertiary);
+}
+
+.menu-section-header.disabled {
+  cursor: default;
+}
+
+.menu-section-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.menu-section-icon {
+  width: 22px;
+  height: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.menu-section-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+.menu-section-arrow {
+  font-size: 14px;
+  color: var(--text-muted);
+  transition: transform 0.2s;
+  transform: rotate(-90deg);
+}
+
+.menu-section-arrow.expanded {
+  transform: rotate(-270deg);
+}
+
+/* ── Menu section body ── */
+.menu-section-body {
+  padding: 2px 4px 10px;
+}
+
+/* ── New task button ── */
+.new-task-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 11px 14px;
+  margin-bottom: 10px;
+  background: var(--bg-tertiary);
+  color: var(--accent);
+  border: 1.5px dashed var(--border);
+  border-radius: 10px;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: all 0.15s;
+  font-family: inherit;
+}
+
+.new-task-btn:hover {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+}
+
+.new-task-icon {
+  font-size: 16px;
+  font-weight: 700;
   line-height: 1;
-  transition: all 0.2s ease;
+}
+
+/* ── Session groups ── */
+.session-group {
+  margin-bottom: 6px;
+}
+
+.session-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.session-group-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.session-group-dot.active {
+  background: var(--accent);
+}
+
+.session-group-dot.stopped {
+  background: var(--text-muted);
+}
+
+.session-group-count {
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 10px;
+  min-width: 18px;
+  text-align: center;
+  line-height: 1.4;
+}
+
+/* ── Session item ── */
+.session-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  cursor: pointer;
+  border-radius: 9px;
+  transition: background 0.15s;
+  font-size: 13px;
+  font-weight: 450;
+  color: var(--text-secondary);
+  letter-spacing: -0.005em;
+}
+
+.session-item:hover {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.session-item.selected {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.session-bullet {
+  font-size: 8px;
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+}
+
+.session-bullet.active {
+  color: var(--accent);
+}
+
+.session-bullet.stopped {
+  color: var(--text-muted);
+}
+
+.session-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.segment-btn:hover {
-  color: var(--text-primary);
-}
-
-.segment-btn.active {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06);
-  font-weight: 600;
-}
-
-/* Session list header */
-.session-list-header {
-  padding: 10px 14px 6px;
-  display: flex;
-  justify-content: flex-end;
-}
-
-.new-session-btn {
-  padding: 5px 12px;
-  border: none;
-  border-radius: 6px;
-  background: var(--accent);
-  color: #fff;
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 500;
-  transition: opacity 0.15s;
-}
-
-.new-session-btn:hover {
-  opacity: 0.85;
-}
-
-.session-list {
-  flex: 1;
-  overflow-y: auto;
-}
-
-.session-delete-btn {
+.session-delete {
   display: none;
   padding: 0 4px;
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 16px;
+  font-size: 15px;
   cursor: pointer;
   border-radius: 4px;
   line-height: 1;
   flex-shrink: 0;
 }
 
-.session-delete-btn:hover {
+.session-delete:hover {
   color: var(--danger);
   background: var(--bg-tertiary);
 }
 
-.session-card:hover .session-delete-btn {
+.session-item:hover .session-delete {
   display: block;
 }
 
-/* Content */
-.sidebar-content {
-  flex: 1;
-  overflow-y: auto;
-}
-
-.tab-panel {
-  display: flex;
-  flex-direction: column;
-}
-
-.panel-header {
-  padding: 16px 14px 6px;
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-}
-
-/* List items */
-.list-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px 8px 14px;
-  cursor: pointer;
-  transition: background 0.12s;
-  color: var(--text-secondary);
-  border-left: 2px solid transparent;
-  font-size: 13px;
-}
-
-.list-item:hover {
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-}
-
-.list-item.active {
-  background: var(--accent-subtle);
-  color: var(--accent);
-  border-left-color: var(--accent);
-}
-
-.item-icon {
-  font-size: 14px;
-  flex-shrink: 0;
-  width: 20px;
-  text-align: center;
-  color: var(--text-muted);
-}
-
-.list-item.active .item-icon {
-  color: var(--accent);
-}
-
-.item-icon-text {
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.item-name {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Status dot */
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.status-dot.online {
-  background: var(--success);
-}
-
-.status-dot.offline {
-  background: var(--border);
-}
-
 .empty-hint {
-  padding: 24px 14px;
+  padding: 24px 10px;
   text-align: center;
   color: var(--text-muted);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.7;
 }
 
-/* Session card — WeChat style */
-.session-card {
+/* ── Spacer ── */
+.sidebar-spacer {
+  flex: 1;
+}
+
+/* ── Footer: User card ── */
+.sidebar-footer {
+  border-top: 1px solid var(--border-light);
+  padding: 14px;
+}
+
+.user-card {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  cursor: pointer;
-  transition: background 0.12s;
-  border-bottom: 1px solid var(--border-row);
-}
-
-.session-card:hover {
+  gap: 11px;
+  padding: 12px;
   background: var(--bg-tertiary);
+  border-radius: 14px;
 }
 
-.session-card.active {
-  background: var(--accent-subtle);
-}
-
-.session-avatar {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 16px;
-  font-weight: 600;
-  flex-shrink: 0;
-}
-
-.session-card.active .session-avatar {
-  background: var(--accent);
+.user-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2563eb, #60a5fa);
   color: #fff;
+  display: grid;
+  place-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.2);
 }
 
-.session-info {
+.user-info {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
 }
 
-.session-name {
-  font-size: 14px;
-  font-weight: 500;
+.user-name {
+  font-size: 13px;
+  font-weight: 600;
   color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-preview {
-  font-size: 12px;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Footer: gateway + settings */
-.sidebar-footer {
-  border-top: 1px solid var(--border);
-  padding: 8px 12px;
   display: flex;
   align-items: center;
   gap: 6px;
+  letter-spacing: -0.01em;
 }
 
-.gateway-status {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.user-badge {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-subtle);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.user-points {
   font-size: 11px;
-  color: var(--text-muted);
-  overflow: hidden;
+  color: var(--success);
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.gateway-status .status-indicator {
+.points-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--border);
-  flex-shrink: 0;
-}
-
-.gateway-status.running {
-  color: var(--text-secondary);
-}
-
-.gateway-status.running .status-indicator {
   background: var(--success);
-}
-
-.gateway-status.starting .status-indicator {
-  background: var(--warning);
-  animation: pulse 1.2s ease-in-out infinite;
-}
-
-.gateway-status.failed .status-indicator {
-  background: var(--danger);
-}
-
-.status-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
 }
 
 .settings-btn {
-  padding: 5px 8px;
+  padding: 7px;
   border: none;
   background: transparent;
   cursor: pointer;
-  border-radius: 5px;
-  font-size: 14px;
+  border-radius: 8px;
+  font-size: 16px;
   color: var(--text-muted);
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.15s, color 0.15s;
   flex-shrink: 0;
-}
-
-.settings-icon {
-  font-size: 12px;
+  line-height: 1;
 }
 
 .settings-btn:hover {
-  background: var(--bg-tertiary);
+  background: var(--bg-secondary);
   color: var(--text-secondary);
 }
 </style>
