@@ -146,5 +146,7 @@ contextBridge.exposeInMainWorld("openclaw", {
     removeRule: (rulePath: string, boxName?: string) =>
       ipcRenderer.invoke("sandbox:remove-rule", rulePath, boxName),
     browseDirectory: () => ipcRenderer.invoke("sandbox:browse-directory"),
+    validateRule: (rule: { path: string; access: string }) =>
+      ipcRenderer.invoke("sandbox:validate-rule", rule),
   },
 });

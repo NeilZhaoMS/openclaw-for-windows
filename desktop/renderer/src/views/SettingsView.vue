@@ -1118,7 +1118,12 @@ function removeSandboxDirectory(dirPath: string) {
   sandboxStore.removeRule(dirPath);
 }
 
-function updateSandboxAccess(dirPath: string, access: string) {
+async function updateSandboxAccess(dirPath: string, access: string) {
+  const err = await window.openclaw.sandbox.validateRule({ path: dirPath, access });
+  if (err) {
+    ElMessage.warning(err);
+    return;
+  }
   sandboxStore.updateAccess(dirPath, access as any);
 }
 
