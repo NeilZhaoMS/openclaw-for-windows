@@ -154,6 +154,19 @@ const showNewMessages = ref(false);
 const justCopied = ref(false);
 let isUserScrolledUp = false;
 
+// Pre-fill input from pending prompt (e.g. 一键部署)
+watch(
+  () => chatStore.pendingPrompt,
+  (prompt) => {
+    if (prompt) {
+      inputText.value = prompt;
+      chatStore.pendingPrompt = null;
+      nextTick(() => autoResize());
+    }
+  },
+  { immediate: true }
+);
+
 const currentAgent = computed(() => {
   const agentId = (route.params.agentId as string) || agentStore.currentAgentId;
   return agentStore.agents.find((a) => a.id === agentId);
