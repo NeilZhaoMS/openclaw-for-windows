@@ -39,50 +39,7 @@ const ACCESS_TO_KEY: Record<AccessLevel, string> = {
   deny: "ClosedFilePath",
 };
 
-const KEY_TO_ACCESS: Record<string, AccessLevel> = {
-  OpenFilePath: "rw",
-  ReadFilePath: "r",
-  ClosedFilePath: "deny",
-};
-
 const ALL_ACCESS_KEYS = Object.values(ACCESS_TO_KEY);
-
-/** Standard path to the Sandboxie configuration file (used only for install check). */
-const SANDBOXIE_INI_PATH = "C:\\Windows\\Sandboxie.ini";
-
-/**
- * Paths that the permissions manager must keep but should NOT show to the
- * user.  The OpenFilePath=C:\Windows\Sandboxie.ini entry is required for
- * the MicroClaw app inside the sandbox to read the INI.
- */
-const HIDDEN_PATHS = new Set([SANDBOXIE_INI_PATH.toLowerCase()]);
-
-/**
- * Ancestor directories of Sandboxie.ini.  Setting any of these to
- * ReadFilePath or ClosedFilePath would block our ability to write back
- * config changes, so we must prevent that.
- */
-const INI_ANCESTOR_DIRS = [
-  "c:\\",
-  "c:\\windows",
-  "c:\\windows\\",
-].map((p) => p.toLowerCase());
-
-function isAncestorOfIni(dirPath: string): boolean {
-  const norm = dirPath.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-  return INI_ANCESTOR_DIRS.includes(norm) || INI_ANCESTOR_DIRS.includes(norm + "\\");
-}
-
-/**
- * Validate a rule.  Returns an error message string if the rule is
- * dangerous (would lock out config access), or null if it's safe.
- */
-export function validateRule(rule: DirectoryRule): string | null {
-  if (rule.access !== "rw" && isAncestorOfIni(rule.path)) {
-    return `不能将 ${rule.path} 设为只读或拒绝访问，否则将无法修改沙盒配置`;
-  }
-  return null;
-}
 
 // ── Sandboxie install locator ─────────────────────────────────────────────
 
@@ -162,8 +119,6 @@ function queryRules(boxName: string): DirectoryRule[] {
     for (const v of values) {
       // Skip program-specific rules (e.g. "program.exe,C:\path")
       if (v.includes(",")) continue;
-      // Hide internal paths
-      if (HIDDEN_PATHS.has(v.toLowerCase())) continue;
       rules.push({ path: v, access });
     }
   }
@@ -198,7 +153,6 @@ function clearUserRules(boxName: string): void {
     const values = querySettingValues(boxName, key);
     for (const v of values) {
       if (v.includes(",")) continue;          // keep program-specific
-      if (HIDDEN_PATHS.has(v.toLowerCase())) continue;  // keep internal
       deleteSetting(boxName, key, v);
     }
   }
@@ -218,10 +172,6 @@ export async function setDirectoryRules(
   rules: DirectoryRule[],
   boxName = DEFAULT_BOX
 ): Promise<void> {
-  for (const rule of rules) {
-    const err = validateRule(rule);
-    if (err) throw new Error(err);
-  }
   // Remove all existing user rules, then add new ones
   clearUserRules(boxName);
   for (const rule of rules) {
@@ -233,9 +183,6 @@ export async function addDirectoryRule(
   rule: DirectoryRule,
   boxName = DEFAULT_BOX
 ): Promise<void> {
-  const err = validateRule(rule);
-  if (err) throw new Error(err);
-
   const existing = queryRules(boxName);
   // Already exists with same access? No-op
   if (existing.some((r) => r.path === rule.path && r.access === rule.access)) return;

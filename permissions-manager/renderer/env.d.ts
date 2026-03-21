@@ -21,7 +21,6 @@ interface PermissionsAPI {
     addRule(rule: { path: string; access: string }, boxName?: string): Promise<void>;
     removeRule(rulePath: string, boxName?: string): Promise<void>;
     browseDirectory(): Promise<string | null>;
-    validateRule(rule: { path: string; access: string }): Promise<string | null>;
   };
 }
 
