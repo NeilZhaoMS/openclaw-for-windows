@@ -1,5 +1,14 @@
 <template>
-  <div class="app-layout">
+  <!-- Gateway loading screen — blocks UI until WS is connected -->
+  <GatewayLoading
+    v-if="!gatewayReady"
+    :status="gateway.status"
+    :connected="chatStore.wsConnected"
+    @retry="handleRetry"
+  />
+
+  <!-- Main app (shown after first successful WS connection) -->
+  <div v-else class="app-layout">
     <Sidebar />
     <main class="main-content">
       <router-view />
@@ -57,6 +66,7 @@
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { ElMessage } from "element-plus";
 import Sidebar from "@/components/Sidebar.vue";
+import GatewayLoading from "@/components/GatewayLoading.vue";
 import { useGatewayStore } from "@/stores/gateway";
 import { useChatStore } from "@/stores/chat";
 import { useSessionStore } from "@/stores/sessions";
@@ -66,6 +76,22 @@ const gateway = useGatewayStore();
 const chatStore = useChatStore();
 const sessionStore = useSessionStore();
 const taskStore = useTaskStore();
+
+// ── Gateway loading gate ──
+// Once the first WS connection succeeds and the progress bar finishes,
+// never show loading screen again.
+const initialConnectionEstablished = ref(false);
+const gatewayReady = computed(() => initialConnectionEstablished.value);
+
+// Delay hiding the loading screen so the progress bar can animate to 100%
+function markConnected() {
+  if (initialConnectionEstablished.value) return;
+  setTimeout(() => { initialConnectionEstablished.value = true; }, 600);
+}
+
+function handleRetry() {
+  window.openclaw.gateway.restart();
+}
 
 // ── Integrity check state ──
 const integrityDialogVisible = ref(false);
@@ -150,6 +176,7 @@ onMounted(async () => {
   // WebSocket connection status
   unsubWsConnected = window.openclaw.gateway.onWsConnected((mainSessionKey) => {
     chatStore.wsConnected = true;
+    markConnected();
     // Apply the canonical session key from gateway hello
     if (mainSessionKey) {
       chatStore.sessionKey = mainSessionKey;
@@ -176,6 +203,7 @@ onMounted(async () => {
   window.openclaw.chat.isConnected().then((c) => {
     if (c && !chatStore.wsConnected) {
       chatStore.wsConnected = c;
+      markConnected();
       chatStore.loadHistory();
     }
   });

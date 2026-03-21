@@ -104,7 +104,38 @@ const sensitivityFilter = ref("standard");
 const inputRef = ref<HTMLInputElement>();
 
 function handleDeploy() {
+  const sourceLabel: Record<string, string> = {
+    all: "全部关联应用",
+    wechat: "微信",
+    teams: "Teams",
+    feishu: "飞书",
+  };
+  const sensitivityLabel: Record<string, string> = {
+    standard: "标准脱敏",
+    strict: "严格脱敏",
+    none: "不脱敏",
+  };
+  const src = sourceLabel[sourceFilter.value] || sourceFilter.value;
+  const sens = sensitivityLabel[sensitivityFilter.value] || sensitivityFilter.value;
+
+  const prompt = [
+    `请帮我自动整理以下会议的相关资料：`,
+    ``,
+    `会议名称：【在此填写会议名称】`,
+    `会议日期：【在此填写日期，如 2026-03-21】`,
+    `参与人员：【在此填写主要参与人，用逗号分隔】`,
+    ``,
+    `整理要求：`,
+    `- 来源范围：${src}`,
+    `- 脱敏级别：${sens}`,
+    `- 请汇总与该会议相关的文件、链接、聊天记录与笔记`,
+    `- 自动去重归档，生成可分享的会议资料包`,
+    ``,
+    `补充说明：【如有额外需求可在此补充，否则删除本行】`,
+  ].join("\n");
+
   chatStore.newSession();
+  chatStore.pendingPrompt = prompt;
   router.push("/chat");
 }
 

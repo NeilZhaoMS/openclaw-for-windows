@@ -806,14 +806,26 @@ class WindowsSetup:
             env["NODE_LLAMA_CPP_SKIP_DOWNLOAD"] = "true"
             self.log.info("Set NODE_LLAMA_CPP_SKIP_DOWNLOAD=true")
 
-            r = self._run(
+            # Stream npm output line-by-line so the UI stays responsive
+            proc = subprocess.Popen(
                 [npm, "install", "-g", f"openclaw@{tag}",
                  "--prefix", str(self.node_dir),
-                 "--loglevel", "warn"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=900, env=env,
+                 "--loglevel", "info", "--no-progress"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                bufsize=1,
+                env=env, creationflags=_CREATE_NO_WINDOW,
             )
-            if r.returncode == 0:
+            collected = []
+            for line in proc.stdout:
+                stripped = line.rstrip()
+                if stripped:
+                    collected.append(stripped)
+                    # Show fetch/reify lines as concise progress
+                    self.log.info(f"  npm: {stripped}")
+            proc.wait(timeout=900)
+
+            if proc.returncode == 0:
                 self.log.success("OpenClaw installed on Windows")
                 # Verify the entry file actually landed where we expect
                 for _p in [
@@ -839,14 +851,15 @@ class WindowsSetup:
                 self._register_rollback_openclaw(npm, env)
                 return True
             # npm warnings (EBADENGINE etc.) may still succeed
-            if "added" in r.stderr.lower() or "openclaw" in r.stdout.lower():
-                self.log.warn(f"npm warnings: {r.stderr.strip()[-300:]}")
+            all_output = "\n".join(collected).lower()
+            if "added" in all_output or "openclaw" in all_output:
+                self.log.warn(f"npm exited with code {proc.returncode} but packages were added")
                 self.log.success("OpenClaw installed on Windows (with warnings)")
                 self._register_rollback_openclaw(npm, env)
                 return True
-            # Log the TAIL of stderr (actual error is at the end, not the beginning)
-            err_out = r.stderr.strip()
-            self.log.error(f"npm install failed (exit {r.returncode}):\n{err_out[-1000:]}")
+            # Log the TAIL of output (actual error is at the end)
+            err_out = "\n".join(collected)
+            self.log.error(f"npm install failed (exit {proc.returncode}):\n{err_out[-1000:]}")
             return False
         except Exception as e:
             self.log.error(f"OpenClaw install failed: {e}")
