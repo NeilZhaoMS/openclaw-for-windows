@@ -4,7 +4,6 @@ import {
   isSandboxieInstalled,
   getSbieIniPath,
   getDefaultDirectories,
-  validateRule,
   queryDirectoryRules,
   setDirectoryRules,
   addDirectoryRule,
@@ -61,10 +60,6 @@ function registerIpcHandlers() {
   ipcMain.handle("sandbox:is-installed", () => isSandboxieInstalled());
   ipcMain.handle("sandbox:get-sbie-path", () => getSbieIniPath());
   ipcMain.handle("sandbox:get-default-dirs", () => getDefaultDirectories());
-
-  ipcMain.handle("sandbox:validate-rule", (_event, rule: DirectoryRule) => {
-    return validateRule(rule);
-  });
 
   ipcMain.handle("sandbox:query-rules", async (_event, boxName?: string) => {
     return await queryDirectoryRules(boxName);

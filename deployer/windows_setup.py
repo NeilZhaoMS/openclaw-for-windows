@@ -2127,7 +2127,6 @@ class WindowsSetup:
             ("append", box, "Template", "LingerPrograms"),
             ("set", box, "UseFileDeleteV2", "y"),
             ("set", box, "UseRegDeleteV2", "y"),
-            ("set", box, "OpenFilePath", r"C:\Windows\Sandboxie.ini"),
         ]
 
         all_ok = True
@@ -2144,7 +2143,7 @@ class WindowsSetup:
 
     def _configure_sandbox_direct(self, ini_path: Path) -> bool:
         """Fallback: write sandbox config directly to Sandboxie.ini (UTF-16 LE)."""
-        sandbox_config = "\n[MicroClaw]\nEnabled=y\nBlockNetworkFiles=y\nBorderColor=#02f6f6,ttl\nTemplate=AutoRecoverIgnore\nTemplate=LingerPrograms\nConfigLevel=10\nUseFileDeleteV2=y\nUseRegDeleteV2=y\nOpenFilePath=C:\\Windows\\Sandboxie.ini\n"
+        sandbox_config = "\n[MicroClaw]\nEnabled=y\nBlockNetworkFiles=y\nBorderColor=#02f6f6,ttl\nTemplate=AutoRecoverIgnore\nTemplate=LingerPrograms\nConfigLevel=10\nUseFileDeleteV2=y\nUseRegDeleteV2=y\n"
         try:
             if ini_path.exists():
                 raw = ini_path.read_bytes()

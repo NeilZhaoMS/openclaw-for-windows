@@ -153,11 +153,6 @@ function removeSandboxDirectory(dirPath: string) {
 }
 
 async function updateSandboxAccess(dirPath: string, access: string) {
-  const err = await window.permApi.sandbox.validateRule({ path: dirPath, access });
-  if (err) {
-    ElMessage.warning(err);
-    return;
-  }
   sandboxStore.updateAccess(dirPath, access as AccessLevel);
 }
 </script>

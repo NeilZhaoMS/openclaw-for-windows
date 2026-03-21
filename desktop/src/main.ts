@@ -7,11 +7,6 @@ import { GatewayClient, type ChatEventPayload } from "./gateway-client";
 import { createTray, updateTrayMenu } from "./tray";
 import Store from "electron-store";
 import { verifySkillIntegrity, generateAndSignSnapshot, getSkillSourceDirs, type IntegrityResult } from "./skill-integrity";
-import {
-  queryDirectoryRules, setDirectoryRules, addDirectoryRule,
-  removeDirectoryRule, isSandboxieInstalled, getSbieIniPath,
-  getDefaultDirectories, validateRule, type DirectoryRule,
-} from "./sandbox-config";
 
 // Disable GPU on RDP sessions / headless VMs where GPU DLLs are missing.
 // On machines with a real GPU, hardware acceleration is used normally.
@@ -954,40 +949,6 @@ function registerIpcHandlers(): void {
     }
   });
 
-  // --- Sandbox (Sandboxie) file-access permissions ---
-  ipcMain.handle("sandbox:is-installed", () => isSandboxieInstalled());
-  ipcMain.handle("sandbox:get-sbie-path", () => getSbieIniPath());
-  ipcMain.handle("sandbox:get-default-dirs", () => getDefaultDirectories());
-
-  ipcMain.handle("sandbox:validate-rule", (_event, rule: DirectoryRule) => {
-    return validateRule(rule);
-  });
-
-  ipcMain.handle("sandbox:query-rules", async (_event, boxName?: string) => {
-    return await queryDirectoryRules(boxName);
-  });
-
-  ipcMain.handle("sandbox:set-rules", async (_event, rules: DirectoryRule[], boxName?: string) => {
-    await setDirectoryRules(rules, boxName);
-  });
-
-  ipcMain.handle("sandbox:add-rule", async (_event, rule: DirectoryRule, boxName?: string) => {
-    await addDirectoryRule(rule, boxName);
-  });
-
-  ipcMain.handle("sandbox:remove-rule", async (_event, rulePath: string, boxName?: string) => {
-    await removeDirectoryRule(rulePath, boxName);
-  });
-
-  ipcMain.handle("sandbox:browse-directory", async () => {
-    if (!mainWindow) return null;
-    const result = await dialog.showOpenDialog(mainWindow, {
-      properties: ["openDirectory"],
-      title: "选择目录",
-    });
-    if (result.canceled || !result.filePaths.length) return null;
-    return result.filePaths[0];
-  });
 }
 
 // ---------------------------------------------------------------------------
