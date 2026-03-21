@@ -696,7 +696,9 @@ class DeployerApp(tk.Tk):
 
         steps.extend([
             (85, "正在安装桌面客户端...",        ws.install_desktop_client),
+            (88, "正在安装权限管理工具...",      ws.install_permissions_manager),
             (90, "正在创建桌面快捷方式...",      ws.create_desktop_shortcut),
+            (92, "正在创建权限管理快捷方式...",  ws.create_permissions_shortcut),
             (97, "正在验证安装结果...",          self._verify),
         ])
 

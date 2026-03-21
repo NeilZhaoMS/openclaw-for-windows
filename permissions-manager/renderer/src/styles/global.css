@@ -1,0 +1,74 @@
+:root {
+  /* ── Premium SaaS palette ── */
+  --bg-primary: #f0f2f5;
+  --bg-secondary: #ffffff;
+  --bg-tertiary: #f5f6f8;
+  --bg-grouped: #ffffff;
+  --bg-input: #f7f8fa;
+  --text-primary: #1e1f25;
+  --text-secondary: #636878;
+  --text-muted: #a3a8b8;
+  --accent: #2563eb;
+  --accent-hover: #1a56db;
+  --accent-subtle: rgba(37, 99, 235, 0.06);
+  --accent-light: rgba(37, 99, 235, 0.10);
+  --border: #e8eaef;
+  --border-row: rgba(60, 60, 67, 0.05);
+  --border-light: #f0f1f4;
+  --danger: #ef4444;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --card-radius: 16px;
+  --card-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 2px 8px rgba(0,0,0,0.04);
+  --card-shadow-hover: 0 4px 20px rgba(0,0,0,0.07);
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: "DM Sans", "PingFang SC", "Microsoft YaHei UI", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", "SF Pro Display", sans-serif;
+  font-size: 14px;
+  font-weight: 400;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  letter-spacing: -0.006em;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+/* Element Plus overrides */
+:root {
+  --el-bg-color: var(--bg-secondary);
+  --el-bg-color-overlay: var(--bg-tertiary);
+  --el-text-color-primary: var(--text-primary);
+  --el-text-color-regular: var(--text-secondary);
+  --el-border-color: var(--border);
+  --el-color-primary: var(--accent);
+  --el-border-radius-base: 8px;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(0,0,0,0.08);
+  border-radius: 10px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0,0,0,0.14);
+}
