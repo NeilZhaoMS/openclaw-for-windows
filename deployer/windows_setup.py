@@ -810,9 +810,10 @@ class WindowsSetup:
             proc = subprocess.Popen(
                 [npm, "install", "-g", f"openclaw@{tag}",
                  "--prefix", str(self.node_dir),
-                 "--loglevel", "warn"],
+                 "--loglevel", "info", "--no-progress"],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="replace",
+                bufsize=1,
                 env=env, creationflags=_CREATE_NO_WINDOW,
             )
             collected = []
@@ -820,6 +821,7 @@ class WindowsSetup:
                 stripped = line.rstrip()
                 if stripped:
                     collected.append(stripped)
+                    # Show fetch/reify lines as concise progress
                     self.log.info(f"  npm: {stripped}")
             proc.wait(timeout=900)
 
