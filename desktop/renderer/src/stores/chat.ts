@@ -34,6 +34,9 @@ export const useChatStore = defineStore("chat", () => {
   const lastError = ref<string | null>(null);
   const wsConnected = ref(false);
 
+  /** Prompt text to pre-fill in the chat input after navigation. */
+  const pendingPrompt = ref<string | null>(null);
+
   /** Per-agent last message preview text */
   const lastMessageMap = ref<Record<string, string>>({});
 
@@ -428,6 +431,7 @@ export const useChatStore = defineStore("chat", () => {
     lastError,
     wsConnected,
     lastMessageMap,
+    pendingPrompt,
     extractText,
     switchSession,
     loadHistory,

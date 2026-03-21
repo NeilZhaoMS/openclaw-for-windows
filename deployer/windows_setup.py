@@ -811,14 +811,26 @@ class WindowsSetup:
             env["NODE_LLAMA_CPP_SKIP_DOWNLOAD"] = "true"
             self.log.info("Set NODE_LLAMA_CPP_SKIP_DOWNLOAD=true")
 
-            r = self._run(
+            # Stream npm output line-by-line so the UI stays responsive
+            proc = subprocess.Popen(
                 [npm, "install", "-g", f"openclaw@{tag}",
                  "--prefix", str(self.node_dir),
-                 "--loglevel", "warn"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=900, env=env,
+                 "--loglevel", "info", "--no-progress"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                bufsize=1,
+                env=env, creationflags=_CREATE_NO_WINDOW,
             )
-            if r.returncode == 0:
+            collected = []
+            for line in proc.stdout:
+                stripped = line.rstrip()
+                if stripped:
+                    collected.append(stripped)
+                    # Show fetch/reify lines as concise progress
+                    self.log.info(f"  npm: {stripped}")
+            proc.wait(timeout=900)
+
+            if proc.returncode == 0:
                 self.log.success("OpenClaw installed on Windows")
                 # Verify the entry file actually landed where we expect
                 for _p in [
@@ -844,14 +856,15 @@ class WindowsSetup:
                 self._register_rollback_openclaw(npm, env)
                 return True
             # npm warnings (EBADENGINE etc.) may still succeed
-            if "added" in r.stderr.lower() or "openclaw" in r.stdout.lower():
-                self.log.warn(f"npm warnings: {r.stderr.strip()[-300:]}")
+            all_output = "\n".join(collected).lower()
+            if "added" in all_output or "openclaw" in all_output:
+                self.log.warn(f"npm exited with code {proc.returncode} but packages were added")
                 self.log.success("OpenClaw installed on Windows (with warnings)")
                 self._register_rollback_openclaw(npm, env)
                 return True
-            # Log the TAIL of stderr (actual error is at the end, not the beginning)
-            err_out = r.stderr.strip()
-            self.log.error(f"npm install failed (exit {r.returncode}):\n{err_out[-1000:]}")
+            # Log the TAIL of output (actual error is at the end)
+            err_out = "\n".join(collected)
+            self.log.error(f"npm install failed (exit {proc.returncode}):\n{err_out[-1000:]}")
             return False
         except Exception as e:
             self.log.error(f"OpenClaw install failed: {e}")
@@ -1826,12 +1839,77 @@ class WindowsSetup:
         desktop_exe = self._find_desktop_exe()
 
         if desktop_exe and self.sandboxie_enabled and self.is_sandboxie_installed():
-            return self._create_sandboxed_lnk_shortcut(desktop, desktop_exe)
+            ok = self._create_sandboxed_lnk_shortcut(desktop, desktop_exe)
         elif desktop_exe:
-            return self._create_lnk_shortcut(desktop, desktop_exe)
+            ok = self._create_lnk_shortcut(desktop, desktop_exe)
         else:
             self.log.info("桌面客户端未安装，创建浏览器快捷方式作为备选")
-            return self._create_url_shortcut(desktop)
+            ok = self._create_url_shortcut(desktop)
+
+        # Also create uninstall shortcut
+        self._create_uninstall_shortcut(desktop)
+        return ok
+
+    def _create_uninstall_shortcut(self, desktop: Path) -> bool:
+        """Copy installer to ~/.openclaw/ and create an uninstall shortcut on desktop."""
+        import sys
+        shortcut_path = desktop / "Uninstall MicroClaw.lnk"
+
+        # Copy installer exe to a persistent location
+        openclaw_dir = Path.home() / ".openclaw"
+        openclaw_dir.mkdir(parents=True, exist_ok=True)
+        installer_dest = openclaw_dir / "MicroClawInstaller.exe"
+
+        if getattr(sys, 'frozen', False):
+            src = Path(sys.executable)
+            if src.exists() and src != installer_dest:
+                try:
+                    shutil.copy2(src, installer_dest)
+                    self.log.info(f"安装程序已复制到 {installer_dest}")
+                except Exception as e:
+                    self.log.warn(f"无法复制安装程序: {e}")
+                    return False
+        elif not installer_dest.exists():
+            self.log.info("非打包模式，跳过卸载快捷方式创建")
+            return True
+
+        try:
+            ico_path = self._resolve_icon()
+            ico_arg = ""
+            if ico_path:
+                ico_arg = f'$s.IconLocation = "{ico_path},0";'
+
+            # Use single-quoted paths in PowerShell to avoid interpolation issues,
+            # then cast to [string] for CreateShortcut which expects a string argument.
+            ps_script = (
+                f"$ws = New-Object -ComObject WScript.Shell;"
+                f"$s = $ws.CreateShortcut([string]'{shortcut_path}');"
+                f"$s.TargetPath = [string]'{installer_dest}';"
+                f'$s.Arguments = "--uninstall";'
+                f"$s.WorkingDirectory = [string]'{installer_dest.parent}';"
+                f"$s.Description = 'Uninstall MicroClaw';"
+                f"{ico_arg}"
+                f"$s.Save()"
+            )
+            import base64
+            encoded = base64.b64encode(
+                ps_script.encode("utf-16-le")
+            ).decode("ascii")
+            r = self._run(
+                ["powershell", "-NoProfile", "-EncodedCommand", encoded],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=15,
+            )
+
+            if shortcut_path.exists():
+                self.log.success(f"卸载快捷方式已创建: {shortcut_path}")
+                return True
+
+            self.log.warn(f"卸载快捷方式创建失败 (stdout={r.stdout.strip()}, stderr={r.stderr.strip()}, rc={r.returncode})")
+            return False
+        except Exception as e:
+            self.log.warn(f"创建卸载快捷方式异常: {e}")
+            return False
 
     def _get_desktop_path(self) -> Path:
         """Resolve the user's Desktop folder path."""
@@ -2468,7 +2546,8 @@ class WindowsSetup:
         for name in ("MicroClawDesktop.lnk", "MicroClawDesktop.url",
                       "MicroClaw.lnk", "MicroClaw.url",
                       "OpenClaw.lnk", "OpenClaw.url",
-                      "MicroClaw Permissions.lnk"):
+                      "MicroClaw Permissions.lnk",
+                      "Uninstall MicroClaw.lnk", "卸载 MicroClaw.lnk"):
             p = desktop / name
             if p.exists():
                 p.unlink(missing_ok=True)
