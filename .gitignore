@@ -64,8 +64,7 @@ permissions-manager/node_modules/
 permissions-manager/renderer/node_modules/
 permissions-manager/dist/
 permissions-manager/renderer/dist/
-permissions-manager/release/
-permissions-manager/release2/
+permissions-manager/release*/
 permissions-manager/assets/
 
 # Debug logs

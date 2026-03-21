@@ -26,7 +26,10 @@ Pop-Location
 # Step 1b: Build & pack Permissions Manager
 Write-Host "`n=== Step 1b/4: Build & pack permissions-manager ===" -ForegroundColor Cyan
 Push-Location "$root\permissions-manager"
-npm run pack
+npm run build
+# Use a fresh output dir to avoid app.asar file locks from Defender/indexer
+$permOut = "release_$(Get-Date -Format 'HHmmss')"
+npx electron-builder --win --dir --config.directories.output=$permOut
 Pop-Location
 
 # Step 2: Create portable zips
@@ -38,7 +41,8 @@ Write-Host "  -> $zipPath ($([math]::Round((Get-Item $zipPath).Length / 1MB, 1))
 
 $permZipPath = "$root\dist\permissions-manager-portable.zip"
 if (Test-Path $permZipPath) { Remove-Item $permZipPath -Force }
-Compress-Archive -Path "$root\permissions-manager\release\win-unpacked\*" -DestinationPath $permZipPath
+$permUnpacked = "$root\permissions-manager\$permOut\win-unpacked"
+Compress-Archive -Path "$permUnpacked\*" -DestinationPath $permZipPath
 Write-Host "  -> $permZipPath ($([math]::Round((Get-Item $permZipPath).Length / 1MB, 1)) MB)"
 
 # Step 3: Build installer exe
@@ -58,10 +62,15 @@ if (-not $pyinstaller) {
         if (Test-Path $c) { $pyinstaller = $c; break }
     }
 }
-if (Test-Path $pyinstaller) {
+if ($pyinstaller -and (Test-Path $pyinstaller)) {
     & $pyinstaller OpenClawDeployer.spec --noconfirm
 } else {
-    Write-Host "  WARNING: pyinstaller not found, skipping installer build" -ForegroundColor Yellow
+    # Fallback: try python -m PyInstaller
+    try {
+        python -m PyInstaller OpenClawDeployer.spec --noconfirm
+    } catch {
+        Write-Host "  WARNING: pyinstaller not found, skipping installer build" -ForegroundColor Yellow
+    }
 }
 Pop-Location
 
