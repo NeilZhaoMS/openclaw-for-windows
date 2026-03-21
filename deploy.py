@@ -9,6 +9,7 @@ Progress bar + file-level status display during installation.
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
@@ -976,4 +977,6 @@ def _ensure_admin():
 if __name__ == "__main__":
     _setup_windows_taskbar()
     app = DeployerApp()
+    if "--uninstall" in sys.argv:
+        app.after(100, app._on_uninstall)
     app.mainloop()
