@@ -52,6 +52,11 @@ DEFAULT_DESKTOP_DIR = Path(os.environ.get(
     str(Path.home() / ".microclaw"),
 ))
 
+DEFAULT_PERMISSIONS_DIR = Path(os.environ.get(
+    "MICROCLAW_PERMISSIONS_DIR",
+    str(Path.home() / ".microclaw-permissions"),
+))
+
 # Strict pattern for version strings interpolated into URLs/commands
 _VERSION_RE = re.compile(r'^\d+(\.\d+){0,2}$')
 
@@ -1646,6 +1651,168 @@ class WindowsSetup:
         exes = list(install_dir.glob("*.exe"))
         return exes[0] if exes else None
 
+    # ── Permissions Manager ────────────────────────────────────────────
+
+    def _find_local_permissions_zip(self) -> Path | None:
+        """Locate the permissions-manager portable zip."""
+        import sys
+        candidates: list[Path] = []
+        if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+            candidates.append(Path(sys._MEIPASS) / "permissions-manager-portable.zip")
+        if getattr(sys, 'frozen', False):
+            candidates.append(Path(sys.executable).parent / "permissions-manager-portable.zip")
+        project_root = Path(__file__).resolve().parent.parent
+        candidates.append(project_root / "permissions-manager-portable.zip")
+        candidates.append(project_root / "dist" / "permissions-manager-portable.zip")
+        for p in candidates:
+            if p.exists():
+                return p
+        return None
+
+    def install_permissions_manager(self) -> bool:
+        """Install MicroClaw Permissions Manager (Electron portable)."""
+        install_dir = DEFAULT_PERMISSIONS_DIR
+
+        exe_path = install_dir / "MicroClawPermissions.exe"
+        if exe_path.exists():
+            self.log.info("检测到已有权限管理工具，将覆盖更新…")
+            try:
+                self._run(
+                    ["taskkill", "/F", "/IM", "MicroClawPermissions.exe"],
+                    capture_output=True, timeout=10,
+                )
+                time.sleep(1)
+            except Exception:
+                pass
+            shutil.rmtree(install_dir, ignore_errors=True)
+
+        local_zip = self._find_local_permissions_zip()
+        if local_zip:
+            self.log.step(f"从本地安装权限管理工具 ({local_zip.name})…")
+            return self._extract_permissions_zip(local_zip, install_dir)
+
+        self.log.warn("未找到权限管理工具安装包，跳过安装")
+        return True  # Non-fatal
+
+    def _extract_permissions_zip(self, zip_path: Path, install_dir: Path) -> bool:
+        """Extract permissions manager zip to install_dir."""
+        if not zipfile.is_zipfile(zip_path):
+            self.log.error("文件不是有效的 zip 包")
+            return False
+
+        self.log.step("解压权限管理工具…")
+        install_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                zf.extractall(install_dir)
+        except Exception as e:
+            self.log.error(f"解压失败: {e}")
+            return False
+
+        exe_path = install_dir / "MicroClawPermissions.exe"
+
+        # electron-builder portable may nest inside a subfolder
+        subdirs = [d for d in install_dir.iterdir() if d.is_dir()]
+        if not exe_path.exists() and len(subdirs) == 1:
+            nested_exe = subdirs[0] / "MicroClawPermissions.exe"
+            if nested_exe.exists():
+                for item in subdirs[0].iterdir():
+                    dest = install_dir / item.name
+                    if dest.exists():
+                        if dest.is_dir():
+                            shutil.rmtree(dest)
+                        else:
+                            dest.unlink()
+                    shutil.move(str(item), str(dest))
+                subdirs[0].rmdir()
+
+        if exe_path.exists():
+            self.log.success(f"权限管理工具安装到 {install_dir}")
+            def _rollback(d=str(install_dir)):
+                shutil.rmtree(d, ignore_errors=True)
+            self._register_rollback("删除权限管理工具", _rollback)
+            return True
+
+        exes = list(install_dir.glob("*.exe"))
+        if exes:
+            self.log.success(f"权限管理工具安装到 {install_dir} (exe: {exes[0].name})")
+            def _rollback(d=str(install_dir)):
+                shutil.rmtree(d, ignore_errors=True)
+            self._register_rollback("删除权限管理工具", _rollback)
+            return True
+
+        self.log.error("解压后未找到可执行文件")
+        shutil.rmtree(install_dir, ignore_errors=True)
+        return False
+
+    def _find_permissions_exe(self) -> Path | None:
+        """Find the permissions manager exe."""
+        install_dir = DEFAULT_PERMISSIONS_DIR
+        exe = install_dir / "MicroClawPermissions.exe"
+        if exe.exists():
+            return exe
+        exes = list(install_dir.glob("*.exe"))
+        return exes[0] if exes else None
+
+    def create_permissions_shortcut(self) -> bool:
+        """Create a desktop shortcut for the Permissions Manager.
+
+        This shortcut always launches directly (outside sandbox).
+        """
+        self.log.step("Creating permissions manager shortcut…")
+
+        desktop = self._get_desktop_path()
+        perm_exe = self._find_permissions_exe()
+
+        if not perm_exe:
+            self.log.info("权限管理工具未安装，跳过快捷方式创建")
+            return True
+
+        return self._create_permissions_lnk(desktop, perm_exe)
+
+    def _create_permissions_lnk(self, desktop: Path, target_exe: Path) -> bool:
+        """Create a .lnk shortcut for the permissions manager."""
+        shortcut_path = desktop / "MicroClaw Permissions.lnk"
+
+        try:
+            # Use the exe's own embedded icon (shield) instead of main app icon
+            ico_arg = f'$s.IconLocation = "{target_exe},0";'
+
+            ps_script = (
+                f'$ws = New-Object -ComObject WScript.Shell;'
+                f'$s = $ws.CreateShortcut("{shortcut_path}");'
+                f'$s.TargetPath = "{target_exe}";'
+                f'$s.WorkingDirectory = "{target_exe.parent}";'
+                f'$s.Description = "MicroClaw Permissions Manager";'
+                f'{ico_arg}'
+                f'$s.Save()'
+            )
+            import base64
+            encoded = base64.b64encode(
+                ps_script.encode("utf-16-le")
+            ).decode("ascii")
+            self._run(
+                ["powershell", "-NoProfile", "-EncodedCommand", encoded],
+                capture_output=True, timeout=15,
+            )
+
+            if shortcut_path.exists():
+                self.log.success(f"Permissions shortcut created: {shortcut_path}")
+                def _rollback(p=str(shortcut_path)):
+                    try:
+                        Path(p).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                self._register_rollback("删除权限管理快捷方式", _rollback)
+                return True
+
+            self.log.warn("快捷方式创建失败")
+            return True  # Non-fatal
+        except Exception as e:
+            self.log.warn(f"快捷方式创建失败: {e}")
+            return True  # Non-fatal
+
     def create_desktop_shortcut(self) -> bool:
         """Create a desktop shortcut for the MicroClawDesktop client.
 
@@ -1835,7 +2002,12 @@ class WindowsSetup:
         ini_path = Path(r"C:\Windows\Sandboxie.ini")
         if ini_path.exists():
             try:
-                content = ini_path.read_text(encoding="utf-8-sig")
+                # Sandboxie.ini is UTF-16 LE with BOM
+                raw = ini_path.read_bytes()
+                if raw[:2] == b'\xff\xfe':
+                    content = raw[2:].decode("utf-16-le")
+                else:
+                    content = raw.decode("utf-16-le")
                 if "[MicroClaw]" in content:
                     self.log.info("沙箱 'MicroClaw' 已存在，跳过配置")
                     return True
@@ -1893,15 +2065,22 @@ class WindowsSetup:
         return True  # Non-fatal even if partial
 
     def _configure_sandbox_direct(self, ini_path: Path) -> bool:
-        """Fallback: write sandbox config directly to Sandboxie.ini."""
-        sandbox_config = """\n[MicroClaw]\nEnabled=y\nBlockNetworkFiles=y\nBorderColor=#02f6f6,ttl\nTemplate=AutoRecoverIgnore\nTemplate=LingerPrograms\nConfigLevel=10\nUseFileDeleteV2=y\nUseRegDeleteV2=y\nOpenFilePath=C:\\Windows\\Sandboxie.ini\n"""
+        """Fallback: write sandbox config directly to Sandboxie.ini (UTF-16 LE)."""
+        sandbox_config = "\n[MicroClaw]\nEnabled=y\nBlockNetworkFiles=y\nBorderColor=#02f6f6,ttl\nTemplate=AutoRecoverIgnore\nTemplate=LingerPrograms\nConfigLevel=10\nUseFileDeleteV2=y\nUseRegDeleteV2=y\nOpenFilePath=C:\\Windows\\Sandboxie.ini\n"
         try:
             if ini_path.exists():
-                content = ini_path.read_text(encoding="utf-8-sig")
+                raw = ini_path.read_bytes()
+                if raw[:2] == b'\xff\xfe':
+                    content = raw[2:].decode("utf-16-le")
+                else:
+                    content = raw.decode("utf-16-le")
                 content = content.rstrip() + "\n" + sandbox_config.strip() + "\n"
-                ini_path.write_text(content, encoding="utf-8")
             else:
-                ini_path.write_text(sandbox_config.strip() + "\n", encoding="utf-8")
+                content = sandbox_config.strip() + "\n"
+            # Write with UTF-16 LE BOM
+            bom = b'\xff\xfe'
+            body = content.encode("utf-16-le")
+            ini_path.write_bytes(bom + body)
             self.log.success("已直接写入沙箱配置")
             return True
         except PermissionError:
@@ -2083,9 +2262,9 @@ class WindowsSetup:
         self._clean_gateway_lock_files(self.log)
 
     def _uninstall_kill_desktop(self) -> None:
-        """Kill desktop client processes."""
+        """Kill desktop client and permissions manager processes."""
         self.log.step("关闭桌面客户端…")
-        for exe in ("MicroClawDesktop.exe", "OpenClaw.exe"):
+        for exe in ("MicroClawDesktop.exe", "OpenClaw.exe", "MicroClawPermissions.exe"):
             try:
                 r = self._run(["taskkill", "/F", "/IM", exe],
                               capture_output=True, text=True, timeout=10)
@@ -2250,6 +2429,24 @@ class WindowsSetup:
                     shutil.rmtree(app_dir, ignore_errors=True)
                     self.log.info(f"  已删除应用数据 {app_dir}")
 
+    def _uninstall_clean_permissions(self) -> None:
+        """Remove the permissions manager directory and app data."""
+        self.log.step("删除权限管理工具…")
+        install_dir = DEFAULT_PERMISSIONS_DIR
+        if install_dir.exists():
+            shutil.rmtree(install_dir, ignore_errors=True)
+            self.log.info(f"  已删除 {install_dir}")
+        else:
+            self.log.info(f"  {install_dir} 不存在，跳过")
+
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            for name in ("microclaw-permissions-manager", "MicroClawPermissions"):
+                app_dir = Path(appdata) / name
+                if app_dir.exists():
+                    shutil.rmtree(app_dir, ignore_errors=True)
+                    self.log.info(f"  已删除应用数据 {app_dir}")
+
     def _uninstall_clean_config(self) -> None:
         """Remove ~/.openclaw config directory."""
         self.log.step("清理配置目录…")
@@ -2270,7 +2467,8 @@ class WindowsSetup:
         removed = 0
         for name in ("MicroClawDesktop.lnk", "MicroClawDesktop.url",
                       "MicroClaw.lnk", "MicroClaw.url",
-                      "OpenClaw.lnk", "OpenClaw.url"):
+                      "OpenClaw.lnk", "OpenClaw.url",
+                      "MicroClaw Permissions.lnk"):
             p = desktop / name
             if p.exists():
                 p.unlink(missing_ok=True)
@@ -2289,6 +2487,7 @@ class WindowsSetup:
         self._uninstall_clean_node()    # delete managed .openclaw-node
         self._uninstall_clean_official()
         self._uninstall_clean_desktop()
+        self._uninstall_clean_permissions()
         self._uninstall_clean_config()
         self._uninstall_clean_shortcuts()
         self.log.success("卸载完成")

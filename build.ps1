@@ -1,4 +1,4 @@
-# One-click build: desktop app -> portable zip -> installer exe
+# One-click build: desktop app + permissions manager -> portable zips -> installer exe
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -17,21 +17,32 @@ if (Test-Path "$openclawNode\node.exe") {
     exit 1
 }
 
-# Step 1: Build & pack Electron app
-Write-Host "`n=== Step 1/3: Build & pack desktop ===" -ForegroundColor Cyan
+# Step 1a: Build & pack MicroClaw desktop app
+Write-Host "`n=== Step 1a/4: Build & pack desktop ===" -ForegroundColor Cyan
 Push-Location "$root\desktop"
 npm run pack
 Pop-Location
 
-# Step 2: Create portable zip
-Write-Host "`n=== Step 2/3: Create microclaw-portable.zip ===" -ForegroundColor Cyan
+# Step 1b: Build & pack Permissions Manager
+Write-Host "`n=== Step 1b/4: Build & pack permissions-manager ===" -ForegroundColor Cyan
+Push-Location "$root\permissions-manager"
+npm run pack
+Pop-Location
+
+# Step 2: Create portable zips
+Write-Host "`n=== Step 2/4: Create portable zips ===" -ForegroundColor Cyan
 $zipPath = "$root\dist\microclaw-portable.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path "$root\desktop\release\win-unpacked\*" -DestinationPath $zipPath
 Write-Host "  -> $zipPath ($([math]::Round((Get-Item $zipPath).Length / 1MB, 1)) MB)"
 
+$permZipPath = "$root\dist\permissions-manager-portable.zip"
+if (Test-Path $permZipPath) { Remove-Item $permZipPath -Force }
+Compress-Archive -Path "$root\permissions-manager\release\win-unpacked\*" -DestinationPath $permZipPath
+Write-Host "  -> $permZipPath ($([math]::Round((Get-Item $permZipPath).Length / 1MB, 1)) MB)"
+
 # Step 3: Build installer exe
-Write-Host "`n=== Step 3/3: Build installer exe ===" -ForegroundColor Cyan
+Write-Host "`n=== Step 3/4: Build installer exe ===" -ForegroundColor Cyan
 Push-Location $root
 $pyinstaller = Get-Command pyinstaller -ErrorAction SilentlyContinue |
     Select-Object -ExpandProperty Source
@@ -55,5 +66,6 @@ if (Test-Path $pyinstaller) {
 Pop-Location
 
 Write-Host "`n=== Done ===" -ForegroundColor Green
-Write-Host "  Installer: $root\dist\MicroClawInstaller.exe"
-Write-Host "  Portable:  $zipPath"
+Write-Host "  Installer:    $root\dist\MicroClawInstaller.exe"
+Write-Host "  Portable:     $zipPath"
+Write-Host "  Permissions:  $permZipPath"
