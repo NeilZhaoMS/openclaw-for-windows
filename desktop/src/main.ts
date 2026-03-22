@@ -300,7 +300,10 @@ function stopGatewayProcess(): void {
       if (pid === "0") continue;
       console.log(`[gateway] killing process ${pid} on port ${gatewayPort}`);
       try {
-        spawn("taskkill", ["/pid", pid, "/T", "/F"], { windowsHide: true });
+        require("child_process").execSync(
+          `taskkill /pid ${pid} /T /F`,
+          { windowsHide: true, timeout: 10000, stdio: "ignore" }
+        );
       } catch {}
     }
   } catch {
@@ -616,7 +619,13 @@ function registerIpcHandlers(): void {
     mainWindow?.webContents.send("gateway:log", "[restart] 正在重启网关…");
     gwClient?.stop();
     stopGatewayProcess();
-    await new Promise((r) => setTimeout(r, 1000));
+    // Wait until the port is actually free (old process may take a moment to die)
+    const portFreeDeadline = Date.now() + 8000;
+    while (Date.now() < portFreeDeadline) {
+      const still = await checkExistingGateway(gatewayPort);
+      if (!still) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
     try {
       await startGateway();
     } catch (err: any) {
