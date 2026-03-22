@@ -1874,7 +1874,7 @@ class WindowsSetup:
             return True
 
         try:
-            ico_path = self._resolve_icon()
+            ico_path = self._resolve_uninstall_icon()
             ico_arg = ""
             if ico_path:
                 ico_arg = f'$s.IconLocation = "{ico_path},0";'
@@ -2653,24 +2653,32 @@ class WindowsSetup:
             return [found]
         return None
 
-    def _resolve_icon(self) -> Path | None:
-        """Find and ensure microclaw.ico is in ~/.openclaw/."""
+    def _resolve_packaged_icon(self, source_name: str, target_name: str) -> Path | None:
+        """Find an installer-bundled icon and copy it to ~/.openclaw/."""
         import sys
-        target_ico = Path.home() / ".openclaw" / "microclaw.ico"
+        target_ico = Path.home() / ".openclaw" / target_name
         if target_ico.exists():
             return target_ico
         candidates = [
-            Path(__file__).parent.parent / "microclaw.ico",
+            Path(__file__).parent.parent / source_name,
         ]
         if getattr(sys, 'frozen', False):
-            candidates.insert(0, Path(sys._MEIPASS) / "microclaw.ico")
-            candidates.insert(1, Path(sys.executable).parent / "microclaw.ico")
+            candidates.insert(0, Path(sys._MEIPASS) / source_name)
+            candidates.insert(1, Path(sys.executable).parent / source_name)
         for ico in candidates:
             if ico.exists():
                 target_ico.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ico, target_ico)
                 return target_ico
         return None
+
+    def _resolve_icon(self) -> Path | None:
+        """Find and ensure microclaw.ico is in ~/.openclaw/."""
+        return self._resolve_packaged_icon("microclaw.ico", "microclaw.ico")
+
+    def _resolve_uninstall_icon(self) -> Path | None:
+        """Find and ensure the uninstall shortcut icon is in ~/.openclaw/."""
+        return self._resolve_packaged_icon("uninstall_microclaw.ico", "uninstall_microclaw.ico")
 
     def _add_defender_exclusions(self, dirs: list[Path]) -> None:
         """Best-effort: add Windows Defender exclusions for multiple directories.
