@@ -831,7 +831,8 @@ class DeployerApp(tk.Tk):
             (75, "正在清理官方客户端...",        ws._uninstall_clean_official),
             (82, "正在移除桌面客户端...",        ws._uninstall_clean_desktop),
             (87, "正在删除权限管理工具...",      ws._uninstall_clean_permissions),
-            (92, "正在清理配置文件...",          ws._uninstall_clean_config),
+            (90, "正在卸载 Sandboxie-Plus...",  ws._uninstall_sandboxie),
+            (94, "正在清理配置文件...",          ws._uninstall_clean_config),
             (97, "正在删除快捷方式...",          ws._uninstall_clean_shortcuts),
         ]
 
