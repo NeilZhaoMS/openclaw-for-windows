@@ -2330,6 +2330,80 @@ class WindowsSetup:
 
     # ────────────────────── Uninstall ──────────────────────
 
+    def _uninstall_sandboxie(self) -> None:
+        """Silently uninstall Sandboxie-Plus and clean up its config/sandboxes."""
+        if not self.is_sandboxie_installed():
+            self.log.info("  Sandboxie-Plus 未安装，跳过")
+            return
+
+        self.log.step("正在卸载 Sandboxie-Plus…")
+
+        # Stop Sandboxie service and UI before uninstall
+        for proc_name in ("SandMan.exe", "SbieSvc.exe", "Start.exe"):
+            try:
+                self._run(
+                    ["taskkill", "/F", "/IM", proc_name],
+                    capture_output=True, timeout=10,
+                )
+            except Exception:
+                pass
+
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        sandboxie_dir = Path(program_files, "Sandboxie-Plus")
+        uninstaller = sandboxie_dir / "unins000.exe"
+
+        if uninstaller.exists():
+            try:
+                # Inno Setup silent uninstall — /VERYSILENT skips all UI
+                result = self._run(
+                    [str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES",
+                     "/NORESTART"],
+                    capture_output=True, text=True, timeout=120,
+                )
+                if result.returncode == 0:
+                    self.log.success("Sandboxie-Plus 卸载程序已执行")
+                else:
+                    self.log.warn(f"Sandboxie 卸载返回代码 {result.returncode}")
+            except subprocess.TimeoutExpired:
+                self.log.warn("Sandboxie 卸载超时")
+            except Exception as e:
+                self.log.warn(f"Sandboxie 卸载失败: {e}")
+            # Wait for uninstaller to finish cleaning up
+            time.sleep(2)
+        else:
+            self.log.warn("未找到 Sandboxie 卸载程序 (unins000.exe)")
+
+        # Clean up Sandboxie configuration file
+        ini_path = Path(r"C:\Windows\Sandboxie.ini")
+        if ini_path.exists():
+            try:
+                ini_path.unlink()
+                self.log.info("  已删除 Sandboxie.ini")
+            except Exception as e:
+                self.log.warn(f"  无法删除 Sandboxie.ini: {e}")
+
+        # Clean up Sandboxie-Plus user config
+        plus_ini_dirs = [
+            Path(program_files, "Sandboxie-Plus", "PlusData"),
+            Path(os.environ.get("LOCALAPPDATA", ""),
+                 "Xanasoft", "Sandboxie-Plus"),
+        ]
+        for d in plus_ini_dirs:
+            if d.exists():
+                shutil.rmtree(d, ignore_errors=True)
+                self.log.info(f"  已删除 {d}")
+
+        # Remove sandbox folders (default location)
+        sandbox_dir = Path(r"C:\Sandbox")
+        if sandbox_dir.exists():
+            shutil.rmtree(sandbox_dir, ignore_errors=True)
+            self.log.info("  已删除 C:\\Sandbox")
+
+        # Remove residual Sandboxie-Plus directory if still present
+        if sandboxie_dir.exists():
+            shutil.rmtree(sandboxie_dir, ignore_errors=True)
+            self.log.info(f"  已删除 {sandboxie_dir}")
+
     def _uninstall_stop_daemon(self) -> None:
         """Stop the openclaw daemon (scheduled task)."""
         self.log.step("停止守护进程…")
@@ -2636,6 +2710,7 @@ class WindowsSetup:
         self._uninstall_clean_official()
         self._uninstall_clean_desktop()
         self._uninstall_clean_permissions()
+        self._uninstall_sandboxie()
         self._uninstall_clean_config()
         self._uninstall_clean_shortcuts()
         self.log.success("卸载完成")
