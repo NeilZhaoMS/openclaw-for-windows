@@ -618,29 +618,46 @@ function registerIpcHandlers(): void {
   ipcMain.handle("gateway:restart", async () => {
     mainWindow?.webContents.send("gateway:log", "[restart] 正在重启网关…");
 
-    // Use `openclaw gateway restart` CLI — this sends a graceful restart
-    // signal to the running gateway process, preserving weixin channel state.
+    // Use `openclaw gateway restart` CLI — sends SIGUSR1 to running gateway.
+    // Must use the same OPENCLAW_STATE_DIR and NODE_COMPILE_CACHE as the
+    // running gateway so the CLI can find the correct lock file.
     const nodePath = resolveNodePath();
     const entryPath = resolveOpenClawEntry();
     if (fs.existsSync(nodePath) && fs.existsSync(entryPath)) {
       try {
         mainWindow?.webContents.send("gateway:log", "[restart] 执行 openclaw gateway restart…");
-        const { execSync } = require("child_process");
         const stateDir = getOpenClawStateDir();
-        execSync(
+        const compileCacheDir = path.join(stateDir, "compile-cache");
+        const restartEnv = {
+          ...process.env,
+          OPENCLAW_STATE_DIR: stateDir,
+          NODE_COMPILE_CACHE: compileCacheDir,
+          NODE_OPTIONS: "--dns-result-order=ipv4first",
+          NODE_ENV: "production",
+        };
+        const { execSync } = require("child_process");
+        const output = execSync(
           `"${nodePath}" "${entryPath}" gateway restart`,
           {
             cwd: path.dirname(entryPath),
-            env: { ...process.env, OPENCLAW_STATE_DIR: stateDir },
+            env: restartEnv,
             windowsHide: true,
             timeout: 60000,
-            stdio: "ignore",
+            encoding: "utf-8",
           }
         );
+        if (output?.trim()) {
+          mainWindow?.webContents.send("gateway:log", `[restart] ${output.trim()}`);
+        }
         mainWindow?.webContents.send("gateway:log", "[restart] 网关已重启");
         return;
       } catch (err: any) {
-        mainWindow?.webContents.send("gateway:log", `[restart] CLI restart 失败 (${err.message})，回退到硬重启…`);
+        const stderr = err.stderr?.toString()?.trim() || "";
+        const stdout = err.stdout?.toString()?.trim() || "";
+        mainWindow?.webContents.send("gateway:log", `[restart] CLI restart 失败: ${err.message}`);
+        if (stderr) mainWindow?.webContents.send("gateway:log", `[restart] stderr: ${stderr}`);
+        if (stdout) mainWindow?.webContents.send("gateway:log", `[restart] stdout: ${stdout}`);
+        mainWindow?.webContents.send("gateway:log", "[restart] 回退到硬重启…");
       }
     }
 
@@ -894,9 +911,15 @@ function registerIpcHandlers(): void {
     if (installed && enabled && gwClient?.connected) {
       try {
         const result = await gwClient.listChannels();
-        const channels = result?.channels as Array<{ id?: string; configured?: boolean }> | undefined;
-        if (channels?.some(ch => ch.id === "openclaw-weixin" && ch.configured)) {
-          loggedIn = true;
+        const channels = result?.channels as Array<Record<string, unknown>> | undefined;
+        if (channels && channels.length > 0) {
+          // Check various possible field names the gateway may use
+          loggedIn = channels.some(ch => {
+            const chId = (ch.id || ch.channelId || ch.name || "") as string;
+            const isWeixin = chId.includes("weixin") || chId.includes("openclaw-weixin");
+            const isConfigured = ch.configured !== false; // true or undefined = configured
+            return isWeixin && isConfigured;
+          });
         }
       } catch {}
     }
