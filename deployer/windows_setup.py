@@ -2098,10 +2098,80 @@ class WindowsSetup:
         sbie_ini_exe = Path(program_files, "Sandboxie-Plus", "SbieIni.exe")
 
         if sbie_ini_exe.exists():
-            return self._configure_sandbox_via_sbie_ini(sbie_ini_exe)
+            result = self._configure_sandbox_via_sbie_ini(sbie_ini_exe)
+        else:
+            # Fallback: try direct file write
+            result = self._configure_sandbox_direct(ini_path)
 
-        # Fallback: try direct file write
-        return self._configure_sandbox_direct(ini_path)
+        self._disable_sandman_notifications()
+        return result
+
+    def _disable_sandman_notifications(self) -> None:
+        """Set ShowNotifications=false in Sandboxie-Plus.ini to suppress popups."""
+        ini_candidates = [
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 "Sandboxie-Plus", "PlusData", "Sandboxie-Plus.ini"),
+            Path(os.environ.get("LOCALAPPDATA", ""),
+                 "Xanasoft", "Sandboxie-Plus", "Sandboxie-Plus.ini"),
+        ]
+        ini_path = None
+        for p in ini_candidates:
+            if p.exists():
+                ini_path = p
+                break
+        if ini_path is None:
+            return
+
+        try:
+            lines = ini_path.read_text(encoding="utf-8").splitlines()
+        except Exception:
+            return
+
+        # Check if already set
+        in_options = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped.lower().startswith("["):
+                in_options = stripped.lower() == "[options]"
+            elif in_options and stripped.lower().startswith("shownotifications="):
+                if stripped.lower() == "shownotifications=false":
+                    return  # already disabled
+                # Replace true with false
+                break
+
+        new_lines = []
+        in_options = False
+        replaced = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped.lower().startswith("["):
+                in_options = stripped.lower() == "[options]"
+            if in_options and stripped.lower().startswith("shownotifications=") and not replaced:
+                new_lines.append("ShowNotifications=false")
+                replaced = True
+            else:
+                new_lines.append(line)
+
+        if not replaced:
+            # Key not found — insert under [Options] section
+            final = []
+            inserted = False
+            for line in new_lines:
+                final.append(line)
+                if not inserted and line.strip().lower() == "[options]":
+                    final.append("ShowNotifications=false")
+                    inserted = True
+            if not inserted:
+                # No [Options] section — append one
+                final.append("[Options]")
+                final.append("ShowNotifications=false")
+            new_lines = final
+
+        try:
+            ini_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+            self.log.info("已禁用 Sandboxie-Plus 弹窗通知")
+        except Exception:
+            pass
 
     def _run_sbie_ini(self, sbie_ini_exe: Path, *args: str) -> bool:
         """Run a single SbieIni.exe command."""
