@@ -213,6 +213,13 @@ async function restartGateway() {
     await window.openclaw.gateway.restart();
     restartDone.value = true;
     ElMessage.success("网关已重启");
+    // Re-check weixin status after reload (plugin may now be active)
+    try {
+      const status = await window.openclaw.plugin.weixin.getStatus();
+      weixinEnabled.value = status.enabled;
+      weixinInstalled.value = status.installed;
+      loginSuccess.value = status.loggedIn;
+    } catch {}
   } catch (err: any) {
     ElMessage.error("重启失败: " + (err.message || err));
   } finally {
