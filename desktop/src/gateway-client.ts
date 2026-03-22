@@ -144,6 +144,11 @@ export class GatewayClient {
     return this.request("channels.list");
   }
 
+  /** Graceful reload — equivalent to `openclaw gateway restart` CLI. */
+  reload(): Promise<unknown> {
+    return this.request("gateway.reload");
+  }
+
   // ── Internal ──
 
   private connect() {

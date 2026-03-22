@@ -209,17 +209,15 @@ async function cancelLogin() {
 async function restartGateway() {
   restarting.value = true;
   restartDone.value = false;
-  // Reset loading gate so App.vue shows the GatewayLoading overlay
-  gatewayStore.resetReady();
-  chatStore.wsConnected = false;
-  // Navigate immediately — the GatewayLoading overlay will show until
-  // the new gateway connects and App.vue's onWsConnected fires.
-  router.push("/home");
-  // Fire restart in background — don't block navigation
-  window.openclaw.gateway.restart().catch(() => {
-    gatewayStore.markReady();
-  });
-  restarting.value = false;
+  try {
+    await window.openclaw.gateway.restart();
+    restartDone.value = true;
+    ElMessage.success("网关已重启");
+  } catch (err: any) {
+    ElMessage.error("重启失败: " + (err.message || err));
+  } finally {
+    restarting.value = false;
+  }
 }
 
 function goToWeixinChat() {

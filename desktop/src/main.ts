@@ -617,6 +617,21 @@ function registerIpcHandlers(): void {
   ipcMain.handle("gateway:get-status", () => gatewayStatus);
   ipcMain.handle("gateway:restart", async () => {
     mainWindow?.webContents.send("gateway:log", "[restart] 正在重启网关…");
+
+    // 1. Try graceful reload first (like `openclaw gateway restart` CLI)
+    //    This preserves weixin channel state and is much faster.
+    if (gwClient?.connected) {
+      try {
+        mainWindow?.webContents.send("gateway:log", "[restart] 尝试热重载…");
+        await gwClient.reload();
+        mainWindow?.webContents.send("gateway:log", "[restart] 网关已热重载");
+        return;
+      } catch (err: any) {
+        mainWindow?.webContents.send("gateway:log", `[restart] 热重载失败 (${err.message})，回退到硬重启…`);
+      }
+    }
+
+    // 2. Fallback: hard kill + cold restart
     gwClient?.stop();
     stopGatewayProcess();
     // Wait until the port is actually free (old process may take a moment to die)
