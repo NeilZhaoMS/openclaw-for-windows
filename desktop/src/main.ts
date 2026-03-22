@@ -64,6 +64,7 @@ let gwClient: GatewayClient | null = null;
 let gatewayPort = 0;
 let gatewayToken = "";
 let gatewayStatus = "stopped";
+let weixinLoginProcess: ChildProcess | null = null;
 let pendingIntegrityResult: IntegrityResult | null = null;
 let healthCheckInterval: ReturnType<typeof setInterval> | null = null;
 let gatewayRestarting = false;
@@ -137,7 +138,9 @@ function isConfigured(): boolean {
 // ---------------------------------------------------------------------------
 // Renderer URL (Vite dev server vs built files)
 // ---------------------------------------------------------------------------
-const isDev = !app.isPackaged;
+// Detect dev mode: if renderer/dist exists alongside us, use it; otherwise Vite dev server.
+const builtRendererExists = fs.existsSync(path.join(__dirname, "../renderer/dist/index.html"));
+const isDev = !builtRendererExists;
 const VITE_DEV_URL = "http://localhost:5173";
 
 function getRendererURL(): string {
@@ -806,6 +809,135 @@ function registerIpcHandlers(): void {
     } catch (err) {
       console.warn("[channels:list] failed:", err);
       return { channels: [] };
+    }
+  });
+
+  // --- WeChat Plugin ---
+  function resolveOpenClawPaths(): { nodePath: string; entryPath: string } {
+    let nodePath = "node";
+    if (app.isPackaged) {
+      const bundled = path.join(process.resourcesPath, "node.exe");
+      if (fs.existsSync(bundled)) nodePath = bundled;
+    }
+    if (nodePath === "node") {
+      const ocNode = process.env.USERPROFILE
+        ? path.join(process.env.USERPROFILE, ".openclaw-node", "node.exe")
+        : "";
+      if (ocNode && fs.existsSync(ocNode)) nodePath = ocNode;
+    }
+    let entryPath = "";
+    if (app.isPackaged) {
+      const bundled = path.join(process.resourcesPath, "openclaw", "openclaw.mjs");
+      if (fs.existsSync(bundled)) entryPath = bundled;
+    }
+    if (!entryPath) {
+      const home = process.env.USERPROFILE || "";
+      const appData = process.env.APPDATA || "";
+      const candidates = [
+        home ? path.join(home, ".openclaw-node", "node_modules", "openclaw", "openclaw.mjs") : "",
+        home ? path.join(home, ".openclaw-node", "lib", "node_modules", "openclaw", "openclaw.mjs") : "",
+        home ? path.join(home, ".openclaw-node", "node_modules", "openclaw", "dist", "index.js") : "",
+        appData ? path.join(appData, "npm", "node_modules", "openclaw", "openclaw.mjs") : "",
+      ];
+      for (const p of candidates) {
+        if (p && fs.existsSync(p)) { entryPath = p; break; }
+      }
+      if (!entryPath) entryPath = candidates[0];
+    }
+    return { nodePath, entryPath };
+  }
+
+  ipcMain.handle("plugin:weixin:get-status", () => {
+    const config = readConfig();
+    const enabled = !!config?.plugins?.entries?.["openclaw-weixin"]?.enabled;
+    const installed = !!config?.plugins?.installs?.["openclaw-weixin"];
+    // Check if plugin is installed, enabled, AND has saved login accounts
+    let loggedIn = false;
+    if (installed && enabled) {
+      try {
+        const accountsPath = path.join(getOpenClawStateDir(), "openclaw-weixin", "accounts.json");
+        if (fs.existsSync(accountsPath)) {
+          const accounts = JSON.parse(fs.readFileSync(accountsPath, "utf-8"));
+          if (Array.isArray(accounts) && accounts.length > 0) {
+            // Verify at least one account has a token file
+            const accountsDir = path.join(getOpenClawStateDir(), "openclaw-weixin", "accounts");
+            loggedIn = accounts.some((id: string) => {
+              const tokenFile = path.join(accountsDir, `${id}.json`);
+              return fs.existsSync(tokenFile);
+            });
+          }
+        }
+      } catch {}
+    }
+    return { enabled, installed, loggedIn, loginInProgress: !!weixinLoginProcess };
+  });
+
+  ipcMain.handle("plugin:weixin:set-enabled", async (_event, enabled: boolean) => {
+    const config = readConfig() || {};
+    if (!config.plugins) config.plugins = {};
+    if (!config.plugins.entries) config.plugins.entries = {};
+    if (!config.plugins.entries["openclaw-weixin"]) config.plugins.entries["openclaw-weixin"] = {};
+    config.plugins.entries["openclaw-weixin"].enabled = enabled;
+    const stateDir = getOpenClawStateDir();
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2), "utf-8");
+    return { ok: true };
+  });
+
+  ipcMain.handle("plugin:weixin:login", async () => {
+    if (weixinLoginProcess) {
+      weixinLoginProcess.kill();
+      weixinLoginProcess = null;
+    }
+    const { nodePath, entryPath } = resolveOpenClawPaths();
+    if (!fs.existsSync(nodePath) || !fs.existsSync(entryPath)) {
+      return { ok: false, error: "OpenClaw CLI not found" };
+    }
+    return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      const args = [entryPath, "channels", "login", "--channel", "openclaw-weixin"];
+      const spawnOpts: any = {
+        cwd: path.dirname(entryPath),
+        env: { ...process.env, OPENCLAW_STATE_DIR: getOpenClawStateDir() },
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      };
+      if (process.platform === "win32") {
+        spawnOpts.creationFlags = 0x08000000;
+      }
+      const child = spawn(nodePath, args, spawnOpts);
+      weixinLoginProcess = child;
+      let settled = false;
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        mainWindow?.webContents.send("plugin:weixin:login-output", chunk.toString());
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        mainWindow?.webContents.send("plugin:weixin:login-output", chunk.toString());
+      });
+      child.on("error", (err) => {
+        weixinLoginProcess = null;
+        if (!settled) { settled = true; resolve({ ok: false, error: err.message }); }
+      });
+      child.on("close", (code) => {
+        weixinLoginProcess = null;
+        mainWindow?.webContents.send("plugin:weixin:login-done", { code });
+        if (!settled) { settled = true; resolve({ ok: code === 0, error: code !== 0 ? `Exit code ${code}` : undefined }); }
+      });
+      setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          child.kill();
+          weixinLoginProcess = null;
+          resolve({ ok: false, error: "Login timed out" });
+        }
+      }, 180000);
+    });
+  });
+
+  ipcMain.handle("plugin:weixin:cancel-login", () => {
+    if (weixinLoginProcess) {
+      weixinLoginProcess.kill();
+      weixinLoginProcess = null;
     }
   });
 

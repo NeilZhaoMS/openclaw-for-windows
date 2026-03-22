@@ -143,6 +143,7 @@ let unsubWsConnected: (() => void) | null = null;
 let unsubWsDisconnected: (() => void) | null = null;
 let unsubChatEvent: (() => void) | null = null;
 let unsubIntegrityAlert: (() => void) | null = null;
+let historyPollTimer: number | null = null;
 
 onMounted(async () => {
   // ── Integrity check (runs before anything else) ──
@@ -222,6 +223,14 @@ onMounted(async () => {
       if (s.themeMode === "system") applyTheme("system");
     });
   });
+
+  // Poll for new messages every 10s (catches WeChat-originated messages
+  // that don't trigger a desktop chat event)
+  historyPollTimer = window.setInterval(() => {
+    if (chatStore.wsConnected && !chatStore.streaming && !chatStore.sending) {
+      chatStore.loadHistory();
+    }
+  }, 5000);
 });
 
 onUnmounted(() => {
@@ -231,6 +240,7 @@ onUnmounted(() => {
   unsubWsDisconnected?.();
   unsubChatEvent?.();
   unsubIntegrityAlert?.();
+  if (historyPollTimer) window.clearInterval(historyPollTimer);
 });
 </script>
 

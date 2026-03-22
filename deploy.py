@@ -433,6 +433,33 @@ class DeployerApp(tk.Tk):
                 fg=SUCCESS,
             )
 
+        # ── Weixin plugin option ──
+        self._weixin_plugin_var = tk.BooleanVar(value=True)
+        weixin_row = tk.Frame(options_group, bg=PAGE_BG)
+        weixin_row.pack(fill="x", padx=12, pady=(6, 2))
+
+        tk.Label(weixin_row, text="微信插件：", bg=PAGE_BG, fg=TEXT_COLOR, font=self._font_body, width=14, anchor="w").pack(side="left")
+
+        self._weixin_plugin_check = ttk.Checkbutton(
+            weixin_row,
+            text="安装微信消息通道插件 (openclaw-weixin)",
+            variable=self._weixin_plugin_var,
+            style="Wizard.TCheckbutton",
+        )
+        self._weixin_plugin_check.pack(side="left")
+
+        self._weixin_plugin_status = tk.Label(
+            options_group,
+            text="安装后可通过微信接收和发送 OpenClaw 消息。",
+            font=self._font_small,
+            bg=PAGE_BG,
+            fg=MUTED_TEXT,
+            anchor="w",
+            justify="left",
+            wraplength=470,
+        )
+        self._weixin_plugin_status.pack(fill="x", padx=(126, 12), pady=(0, 8))
+
         self._pages.append(p1)
 
         # --- Page 2: Installing / Uninstalling ---
@@ -676,6 +703,10 @@ class DeployerApp(tk.Tk):
         install_sandboxie = self._sandboxie_var.get()
         ws.sandboxie_enabled = install_sandboxie
 
+        # Tell WindowsSetup whether to install weixin plugin
+        install_weixin_plugin = self._weixin_plugin_var.get()
+        ws.weixin_plugin_enabled = install_weixin_plugin
+
         steps = [
             (5,  "正在检查 Git...",              ws.ensure_git),
             (15, "正在检查 Node.js...",          ws.check_node_windows),
@@ -699,8 +730,17 @@ class DeployerApp(tk.Tk):
             (88, "正在安装权限管理工具...",      ws.install_permissions_manager),
             (90, "正在创建桌面快捷方式...",      ws.create_desktop_shortcut),
             (92, "正在创建权限管理快捷方式...",  ws.create_permissions_shortcut),
-            (97, "正在验证安装结果...",          self._verify),
         ])
+
+        # Conditionally add Weixin plugin installation step
+        if install_weixin_plugin:
+            steps.append(
+                (95, "正在安装微信插件...",       ws.install_weixin_plugin),
+            )
+
+        steps.append(
+            (97, "正在验证安装结果...",          self._verify),
+        )
 
         # Pre-flight
         try:
@@ -746,7 +786,8 @@ class DeployerApp(tk.Tk):
 
                 if not result and fn not in (ws.check_node_windows, ws.run_onboard,
                                               ws.install_sandboxie,
-                                              ws.configure_sandboxie_for_microclaw):
+                                              ws.configure_sandboxie_for_microclaw,
+                                              ws.install_weixin_plugin):
                     self._finish_fail(label.replace("...", "") + "失败。")
                     self._running = False
                     return
@@ -754,7 +795,8 @@ class DeployerApp(tk.Tk):
                 log.error(f"{label} exception: {e}")
                 if fn not in (ws.check_node_windows, ws.run_onboard,
                               ws.install_sandboxie,
-                              ws.configure_sandboxie_for_microclaw):
+                              ws.configure_sandboxie_for_microclaw,
+                              ws.install_weixin_plugin):
                     self._finish_fail(label.replace("...", "") + "失败。")
                     self._running = False
                     return
