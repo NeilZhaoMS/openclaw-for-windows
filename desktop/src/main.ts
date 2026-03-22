@@ -883,19 +883,31 @@ function registerIpcHandlers(): void {
     return { nodePath, entryPath };
   }
 
-  ipcMain.handle("plugin:weixin:get-status", () => {
+  ipcMain.handle("plugin:weixin:get-status", async () => {
     const config = readConfig();
     const enabled = !!config?.plugins?.entries?.["openclaw-weixin"]?.enabled;
     const installed = !!config?.plugins?.installs?.["openclaw-weixin"];
-    // Check if plugin is installed, enabled, AND has saved login accounts
     let loggedIn = false;
-    if (installed && enabled) {
+
+    // 1. Ask the running gateway for live channel status (most reliable —
+    //    credentials may only exist in gateway memory, not on disk)
+    if (installed && enabled && gwClient?.connected) {
+      try {
+        const result = await gwClient.listChannels();
+        const channels = result?.channels as Array<{ id?: string; configured?: boolean }> | undefined;
+        if (channels?.some(ch => ch.id === "openclaw-weixin" && ch.configured)) {
+          loggedIn = true;
+        }
+      } catch {}
+    }
+
+    // 2. Fallback: check disk files (for when gateway is not yet connected)
+    if (!loggedIn && installed && enabled) {
       try {
         const accountsPath = path.join(getOpenClawStateDir(), "openclaw-weixin", "accounts.json");
         if (fs.existsSync(accountsPath)) {
           const accounts = JSON.parse(fs.readFileSync(accountsPath, "utf-8"));
           if (Array.isArray(accounts) && accounts.length > 0) {
-            // Verify at least one account has a token file
             const accountsDir = path.join(getOpenClawStateDir(), "openclaw-weixin", "accounts");
             loggedIn = accounts.some((id: string) => {
               const tokenFile = path.join(accountsDir, `${id}.json`);
@@ -905,6 +917,7 @@ function registerIpcHandlers(): void {
         }
       } catch {}
     }
+
     return { enabled, installed, loggedIn, loginInProgress: !!weixinLoginProcess };
   });
 
