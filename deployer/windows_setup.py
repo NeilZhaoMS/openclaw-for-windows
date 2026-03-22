@@ -2075,6 +2075,7 @@ class WindowsSetup:
             return True
 
         self.log.step("为 MicroClaw 配置 Sandboxie 沙箱…")
+        self._disable_sandman_notifications()
 
         # Check if sandbox already exists
         ini_path = Path(r"C:\Windows\Sandboxie.ini")
@@ -2103,7 +2104,6 @@ class WindowsSetup:
             # Fallback: try direct file write
             result = self._configure_sandbox_direct(ini_path)
 
-        self._disable_sandman_notifications()
         return result
 
     def _disable_sandman_notifications(self) -> None:
