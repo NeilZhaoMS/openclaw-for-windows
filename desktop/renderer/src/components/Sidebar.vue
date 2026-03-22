@@ -78,12 +78,43 @@
       </div>
     </div>
 
-    <!-- 能力中心 (placeholder, not clickable) -->
-    <div class="menu-section disabled">
-      <div class="menu-section-header disabled">
+    <!-- 能力中心 → Plugins -->
+    <div class="menu-section">
+      <div class="menu-section-header" @click="router.push('/plugins')">
         <div class="menu-section-left">
-          <span class="menu-section-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-muted)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+          <span class="menu-section-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="8" height="8" rx="1"/><rect x="14" y="2" width="8" height="8" rx="1"/><rect x="2" y="14" width="8" height="8" rx="1"/><rect x="14" y="14" width="8" height="8" rx="1"/></svg></span>
           <span class="menu-section-title">能力中心</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 微信消息 section -->
+    <div class="menu-section">
+      <div class="menu-section-header" @click="weixinExpanded = !weixinExpanded">
+        <div class="menu-section-left">
+          <span class="menu-section-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+              <path d="M9 2C4.58 2 1 5.13 1 9c0 2.38 1.19 4.47 3 5.74V19l3.28-2.05c.57.14 1.13.05 1.72.05 4.42 0 8-3.13 8-7s-3.58-7-8-7Z" stroke="#07C160" stroke-width="1.8" fill="none"/>
+              <path d="M23 14.5c0-3.04-3.13-5.5-7-5.5-.46 0-.91.04-1.35.12" stroke="#07C160" stroke-width="1.8" fill="none"/>
+            </svg>
+          </span>
+          <span class="menu-section-title">微信消息</span>
+        </div>
+        <span class="menu-section-arrow" :class="{ expanded: weixinExpanded }">‹</span>
+      </div>
+
+      <div v-show="weixinExpanded" class="menu-section-body">
+        <div
+          class="session-item weixin-item"
+          :class="{ selected: chatStore.sessionKey === 'main' }"
+          @click="openWeixinChat"
+        >
+          <span class="session-bullet weixin">●</span>
+          <span class="session-title">微信对话</span>
+        </div>
+        <div class="weixin-hint">
+          <span class="weixin-status-dot" :class="weixinLoggedIn ? 'online' : 'offline'"></span>
+          {{ weixinLoggedIn ? '已登录' : '未登录' }}
         </div>
       </div>
     </div>
@@ -113,7 +144,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from "vue";
+import { ref, computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { useGatewayStore } from "@/stores/gateway";
 import { useChatStore } from "@/stores/chat";
@@ -125,6 +156,14 @@ const chatStore = useChatStore();
 const sessionStore = useSessionStore();
 
 const tasksExpanded = ref(true);
+const weixinExpanded = ref(true);
+
+// Check WeChat login status on mount (uses shared store so it stays in sync)
+onMounted(() => {
+  gateway.refreshWeixinStatus();
+});
+
+const weixinLoggedIn = computed(() => gateway.weixinLoggedIn);
 
 // Sessions active in the last 5 minutes or currently streaming are "ACTIVE"
 const ACTIVE_THRESHOLD = 5 * 60 * 1000;
@@ -155,6 +194,12 @@ function createNewTask() {
 
 function deleteSession(key: string) {
   chatStore.deleteSession(key);
+}
+
+function openWeixinChat() {
+  // WeChat messages are routed to the main agent session
+  chatStore.switchSession("main");
+  router.push("/chat");
 }
 </script>
 
@@ -518,5 +563,37 @@ function deleteSession(key: string) {
 .settings-btn:hover {
   background: var(--bg-secondary);
   color: var(--text-secondary);
+}
+
+/* ── WeChat section ── */
+.session-bullet.weixin {
+  color: #07C160;
+}
+
+.weixin-item.selected {
+  background: rgba(7, 193, 96, 0.08);
+}
+
+.weixin-hint {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 10px 6px 28px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.weixin-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.weixin-status-dot.online {
+  background: #07C160;
+}
+
+.weixin-status-dot.offline {
+  background: var(--text-muted);
 }
 </style>

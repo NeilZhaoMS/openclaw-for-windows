@@ -5,6 +5,10 @@ export const useGatewayStore = defineStore("gateway", () => {
   const status = ref("stopped");
   const port = ref(0);
   const logs = ref<string[]>([]);
+  /** Once true the loading gate in App.vue stays hidden. Reset on explicit gateway restart. */
+  const ready = ref(false);
+  /** WeChat plugin login status — shared across Sidebar & PluginsView. */
+  const weixinLoggedIn = ref(false);
 
   function addLog(msg: string) {
     logs.value.push(msg);
@@ -14,5 +18,26 @@ export const useGatewayStore = defineStore("gateway", () => {
     }
   }
 
-  return { status, port, logs, addLog };
+  /** Called when the first WS connection succeeds (hides loading screen). */
+  function markReady() {
+    if (ready.value) return;
+    ready.value = true;
+  }
+
+  /** Reset the loading gate so the GatewayLoading overlay reappears. */
+  function resetReady() {
+    ready.value = false;
+  }
+
+  /** Re-check WeChat login status from main process. */
+  async function refreshWeixinStatus() {
+    try {
+      const s = await window.openclaw.plugin.weixin.getStatus();
+      weixinLoggedIn.value = s.loggedIn;
+    } catch {
+      weixinLoggedIn.value = false;
+    }
+  }
+
+  return { status, port, logs, addLog, ready, markReady, resetReady, weixinLoggedIn, refreshWeixinStatus };
 });

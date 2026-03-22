@@ -79,14 +79,14 @@ const taskStore = useTaskStore();
 
 // ── Gateway loading gate ──
 // Once the first WS connection succeeds and the progress bar finishes,
-// never show loading screen again.
-const initialConnectionEstablished = ref(false);
-const gatewayReady = computed(() => initialConnectionEstablished.value);
+// the loading screen hides.  It reappears on explicit gateway restart
+// (e.g. from the Plugins page) via gateway.resetReady().
+const gatewayReady = computed(() => gateway.ready);
 
 // Delay hiding the loading screen so the progress bar can animate to 100%
 function markConnected() {
-  if (initialConnectionEstablished.value) return;
-  setTimeout(() => { initialConnectionEstablished.value = true; }, 600);
+  if (gateway.ready) return;
+  setTimeout(() => { gateway.markReady(); }, 600);
 }
 
 function handleRetry() {
@@ -143,6 +143,7 @@ let unsubWsConnected: (() => void) | null = null;
 let unsubWsDisconnected: (() => void) | null = null;
 let unsubChatEvent: (() => void) | null = null;
 let unsubIntegrityAlert: (() => void) | null = null;
+let historyPollTimer: number | null = null;
 
 onMounted(async () => {
   // ── Integrity check (runs before anything else) ──
@@ -187,6 +188,8 @@ onMounted(async () => {
     chatStore.loadHistory();
     // Fetch scheduled tasks now that gateway is connected
     taskStore.fetchTasks();
+    // Refresh WeChat login status (important after gateway restart)
+    gateway.refreshWeixinStatus();
   });
   unsubWsDisconnected = window.openclaw.gateway.onWsDisconnected(() => {
     chatStore.wsConnected = false;
@@ -222,6 +225,14 @@ onMounted(async () => {
       if (s.themeMode === "system") applyTheme("system");
     });
   });
+
+  // Poll for new messages every 10s (catches WeChat-originated messages
+  // that don't trigger a desktop chat event)
+  historyPollTimer = window.setInterval(() => {
+    if (chatStore.wsConnected && !chatStore.streaming && !chatStore.sending) {
+      chatStore.loadHistory();
+    }
+  }, 5000);
 });
 
 onUnmounted(() => {
@@ -231,6 +242,7 @@ onUnmounted(() => {
   unsubWsDisconnected?.();
   unsubChatEvent?.();
   unsubIntegrityAlert?.();
+  if (historyPollTimer) window.clearInterval(historyPollTimer);
 });
 </script>
 

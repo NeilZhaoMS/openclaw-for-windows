@@ -27,6 +27,11 @@ const router = createRouter({
       name: "setup",
       component: () => import("@/views/SetupWizard.vue"),
     },
+    {
+      path: "/plugins",
+      name: "plugins",
+      component: () => import("@/views/PluginsView.vue"),
+    },
   ],
 });
 

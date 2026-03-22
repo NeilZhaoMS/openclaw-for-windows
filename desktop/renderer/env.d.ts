@@ -95,6 +95,16 @@ interface OpenClawAPI {
   channels: {
     list(): Promise<{ channels?: { id: string; name: string; icon: string; type: string; connected: boolean }[] }>;
   };
+  plugin: {
+    weixin: {
+      getStatus(): Promise<{ enabled: boolean; installed: boolean; loggedIn: boolean; loginInProgress: boolean }>;
+      setEnabled(enabled: boolean): Promise<{ ok: boolean }>;
+      login(): Promise<{ ok: boolean; error?: string }>;
+      cancelLogin(): Promise<void>;
+      onLoginOutput(callback: (text: string) => void): () => void;
+      onLoginDone(callback: (result: { code: number | null }) => void): () => void;
+    };
+  };
   model: {
     testConnection(params: { baseUrl: string; apiKey: string; apiFormat: string; modelName: string }): Promise<{ ok: boolean; message: string }>;
   };

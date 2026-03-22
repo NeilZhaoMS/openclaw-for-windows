@@ -77,6 +77,7 @@ class WindowsSetup:
         self._git_bin: str | None = None  # path to git bin directory
         self._rollback_actions: list[tuple[str, Callable]] = []
         self.sandboxie_enabled = False  # Set by installer UI
+        self.weixin_plugin_enabled = True  # Install by default
 
         # Select mirror based on npm.registry config
         registry = config.get("npm.registry", "")
@@ -914,11 +915,20 @@ class WindowsSetup:
             )
             # Wait enough time for Node to parse and compile all modules
             time.sleep(8)
-            proc.terminate()
+            # Kill the entire process tree (terminate alone may leave child node processes)
+            proc.kill()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                pass
+            # Also kill any node processes still listening on the warmup port
+            try:
+                subprocess.run(
+                    ["cmd", "/c", f"for /f \"tokens=5\" %a in ('netstat -ano ^| findstr LISTENING ^| findstr :18789') do taskkill /PID %a /T /F >nul 2>&1"],
+                    shell=True, timeout=10, creationflags=0x08000000,
+                )
+            except Exception:
+                pass
 
             cached = sum(1 for _ in cache_dir.glob("**/*") if _.is_file())
             self.log.success(f"Compile cache warmed up ({cached} files in {cache_dir})")
@@ -1767,6 +1777,102 @@ class WindowsSetup:
             return exe
         exes = list(install_dir.glob("*.exe"))
         return exes[0] if exes else None
+
+    # ────────────────────── Weixin Plugin ──────────────────────
+
+    def _find_bundled_weixin_plugin(self) -> Path | None:
+        """Find the bundled openclaw-weixin plugin directory."""
+        import sys
+        candidates = []
+        # Bundled inside PyInstaller exe (_MEIPASS)
+        if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+            candidates.append(Path(sys._MEIPASS) / "plugins" / "openclaw-weixin")
+        # Next to the exe (distribution scenario)
+        if getattr(sys, 'frozen', False):
+            candidates.append(Path(sys.executable).parent / "plugins" / "openclaw-weixin")
+        # Project root (development scenario)
+        project_root = Path(__file__).resolve().parent.parent
+        candidates.append(project_root / "plugins" / "openclaw-weixin")
+        for p in candidates:
+            if p.is_dir() and (p / "package.json").exists():
+                return p
+        return None
+
+    def _enable_weixin_in_config(self):
+        """Enable openclaw-weixin plugin in openclaw.json after installation.
+
+        Also fixes the ``sourcePath`` recorded by ``openclaw plugins install``:
+        the original value points to a PyInstaller temp directory that is
+        deleted after the installer exits.  We rewrite it to match the
+        permanent ``installPath`` so the gateway can resolve the plugin on
+        any machine.
+        """
+        import json
+        config_path = Path.home() / ".openclaw" / "openclaw.json"
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
+            plugins = config.setdefault("plugins", {})
+            entries = plugins.setdefault("entries", {})
+            entries.setdefault("openclaw-weixin", {})["enabled"] = True
+
+            # Fix sourcePath → installPath so it survives across machines
+            installs = plugins.get("installs", {})
+            wx_install = installs.get("openclaw-weixin")
+            if isinstance(wx_install, dict):
+                install_path = wx_install.get("installPath", "")
+                if install_path:
+                    wx_install["source"] = "path"
+                    wx_install["sourcePath"] = install_path
+                    self.log.info(f"  已将 sourcePath 修正为 {install_path}")
+
+            config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+            self.log.info("  已在配置中启用微信插件")
+        except Exception as e:
+            self.log.warn(f"  无法在配置中启用微信插件: {e}")
+
+    def install_weixin_plugin(self) -> bool:
+        """Install the openclaw-weixin plugin via 'openclaw plugins install'."""
+        self.log.step("正在安装微信插件 (openclaw-weixin)…")
+
+        plugin_dir = self._find_bundled_weixin_plugin()
+        if not plugin_dir:
+            self.log.error("未找到微信插件安装包")
+            return False
+
+        openclaw_cmd = self._find_openclaw_cmd()
+        if not openclaw_cmd:
+            self.log.error("未找到 openclaw 命令，无法安装插件")
+            return False
+
+        env = self._get_env()
+        try:
+            proc = subprocess.Popen(
+                openclaw_cmd + ["plugins", "install", str(plugin_dir)],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                bufsize=1,
+                env=env, creationflags=_CREATE_NO_WINDOW,
+            )
+            for line in proc.stdout:
+                stripped = line.rstrip()
+                if stripped:
+                    self.log.info(f"  plugin: {stripped}")
+            proc.wait(timeout=120)
+
+            if proc.returncode == 0:
+                self.log.success("微信插件安装成功")
+                # Enable the plugin in openclaw.json
+                self._enable_weixin_in_config()
+                return True
+            else:
+                self.log.error(f"微信插件安装失败 (exit {proc.returncode})")
+                return False
+        except subprocess.TimeoutExpired:
+            self.log.error("微信插件安装超时")
+            return False
+        except Exception as e:
+            self.log.error(f"微信插件安装失败: {e}")
+            return False
 
     def create_permissions_shortcut(self) -> bool:
         """Create a desktop shortcut for the Permissions Manager.
