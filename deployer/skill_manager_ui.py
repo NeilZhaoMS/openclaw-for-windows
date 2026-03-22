@@ -10,8 +10,8 @@ from tkinter import ttk
 from typing import Optional
 
 from deployer.skill_catalog import (
-    SKILL_CATALOG, get_certified_skills,
-    MANAGED_SKILL_CATALOG, get_certified_managed_skills,
+    SKILL_CATALOG, get_windows_skills,
+    MANAGED_SKILL_CATALOG, get_windows_managed_skills,
 )
 
 
@@ -49,11 +49,11 @@ class SkillManagerDialog(tk.Toplevel):
         self.transient(parent)
         self.grab_set()
 
-        # If no preselection given, default to certified skills
+        # If no preselection given, default to Windows skills
         if preselected is None:
-            preselected = get_certified_skills()
+            preselected = get_windows_skills()
         if preselected_managed is None:
-            preselected_managed = get_certified_managed_skills()
+            preselected_managed = get_windows_managed_skills()
 
         self._vars: dict[str, tk.BooleanVar] = {}
         self._managed_vars: dict[str, tk.BooleanVar] = {}
@@ -79,9 +79,9 @@ class SkillManagerDialog(tk.Toplevel):
         toolbar.pack(fill="x", padx=16, pady=(0, 8))
 
         for text, cmd in [
-            ("仅认证",  self._select_certified),
-            ("全选",    self._select_all),
-            ("全不选",  self._select_none),
+            ("仅 Windows",  self._select_windows),
+            ("全选",        self._select_all),
+            ("全不选",      self._select_none),
         ]:
             tk.Button(toolbar, text=text, command=cmd,
                       font=("Segoe UI", 9), bg=BG_CARD, fg=FG,
@@ -121,24 +121,24 @@ class SkillManagerDialog(tk.Toplevel):
         tk.Label(inner, text="═══ 内置技能 ═══", font=("Segoe UI", 11, "bold"),
                  bg=BG, fg=FG, anchor="center").pack(fill="x", pady=(8, 2))
 
-        certified = sorted(k for k, v in SKILL_CATALOG.items() if v["certified"])
-        uncertified = sorted(k for k, v in SKILL_CATALOG.items() if not v["certified"])
+        windows_skills = sorted(k for k, v in SKILL_CATALOG.items() if "windows" in v["platform"])
+        other_skills = sorted(k for k, v in SKILL_CATALOG.items() if "windows" not in v["platform"])
 
-        self._add_section(inner, "✓ 已认证技能", TAG_CERT, certified, pre_set,
+        self._add_section(inner, "✓ Windows 适配", TAG_CERT, windows_skills, pre_set,
                           SKILL_CATALOG, self._vars)
-        self._add_section(inner, "⚠ 未认证技能（需要外部 API 密钥或第三方服务）", TAG_WARN, uncertified, pre_set,
+        self._add_section(inner, "⚠ 其他平台", TAG_WARN, other_skills, pre_set,
                           SKILL_CATALOG, self._vars)
 
         # ═══ Managed skills section ═══
         tk.Label(inner, text="═══ 托管技能 ═══", font=("Segoe UI", 11, "bold"),
                  bg=BG, fg=FG, anchor="center").pack(fill="x", pady=(16, 2))
 
-        certified_managed = sorted(k for k, v in MANAGED_SKILL_CATALOG.items() if v["certified"])
-        uncertified_managed = sorted(k for k, v in MANAGED_SKILL_CATALOG.items() if not v["certified"])
+        windows_managed = sorted(k for k, v in MANAGED_SKILL_CATALOG.items() if "windows" in v["platform"])
+        other_managed = sorted(k for k, v in MANAGED_SKILL_CATALOG.items() if "windows" not in v["platform"])
 
-        self._add_section(inner, "✓ 已认证技能", TAG_CERT, certified_managed, pre_managed_set,
+        self._add_section(inner, "✓ Windows 适配", TAG_CERT, windows_managed, pre_managed_set,
                           MANAGED_SKILL_CATALOG, self._managed_vars)
-        self._add_section(inner, "⚠ 未认证技能", TAG_WARN, uncertified_managed, pre_managed_set,
+        self._add_section(inner, "⚠ 其他平台", TAG_WARN, other_managed, pre_managed_set,
                           MANAGED_SKILL_CATALOG, self._managed_vars)
 
         self._update_count()
@@ -184,13 +184,13 @@ class SkillManagerDialog(tk.Toplevel):
 
     # ── Toolbar actions ──
 
-    def _select_certified(self):
-        certified = get_certified_skills()
+    def _select_windows(self):
+        windows = get_windows_skills()
         for name, var in self._vars.items():
-            var.set(name in certified)
-        certified_managed = get_certified_managed_skills()
+            var.set(name in windows)
+        windows_managed = get_windows_managed_skills()
         for name, var in self._managed_vars.items():
-            var.set(name in certified_managed)
+            var.set(name in windows_managed)
 
     def _select_all(self):
         for var in self._vars.values():

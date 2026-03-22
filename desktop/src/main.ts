@@ -646,16 +646,16 @@ function registerIpcHandlers(): void {
     const managedDir = path.join(homeDir, ".openclaw", "skills");
 
     // Load certification catalog (builtin)
-    let catalog: Record<string, { description: string; certified: boolean }> = {};
+    let catalog: Record<string, { description: string; platform: string[] }> = {};
     try {
       const catalogPath = path.join(getOpenClawStateDir(), "skill_catalog.json");
       if (fs.existsSync(catalogPath)) {
         catalog = JSON.parse(fs.readFileSync(catalogPath, "utf-8"));
       }
-    } catch { /* catalog unavailable — all skills show as uncertified */ }
+    } catch { /* catalog unavailable — all skills show as non-windows */ }
 
     // Load managed skill catalog
-    let managedCatalog: Record<string, { description: string; certified: boolean }> = {};
+    let managedCatalog: Record<string, { description: string; platform: string[] }> = {};
     try {
       const managedCatalogPath = path.join(getOpenClawStateDir(), "managed_skill_catalog.json");
       if (fs.existsSync(managedCatalogPath)) {
@@ -684,23 +684,23 @@ function registerIpcHandlers(): void {
           if (descMatch) description = descMatch[1].replace(/^["']|["']$/g, "").trim();
         }
 
-        let certified = false;
+        let windowsAdapted = false;
         let enabled = true;
 
         if (source === "managed") {
-          certified = managedCatalog[entry.name]?.certified ?? false;
-          enabled = entries[entry.name]?.enabled ?? certified;
+          windowsAdapted = managedCatalog[entry.name]?.platform?.includes("windows") ?? false;
+          enabled = entries[entry.name]?.enabled ?? windowsAdapted;
           if (!description && managedCatalog[entry.name]?.description) {
             description = managedCatalog[entry.name].description;
           }
         } else {
-          certified = catalog[entry.name]?.certified ?? false;
+          windowsAdapted = catalog[entry.name]?.platform?.includes("windows") ?? false;
           if (source === "builtin" && allowBundled && allowBundled.length > 0) {
             enabled = allowBundled.includes(entry.name);
           }
         }
 
-        results.push({ id: entry.name, name, description, source, certified, enabled, installed: true });
+        results.push({ id: entry.name, name, description, source, platform: catalog[entry.name]?.platform ?? managedCatalog[entry.name]?.platform ?? [], enabled, installed: true });
       }
       return results;
     }
@@ -713,10 +713,10 @@ function registerIpcHandlers(): void {
     const onDiskIds = new Set(managedOnDisk.map(s => s.id));
     for (const [id, info] of Object.entries(managedCatalog)) {
       if (!onDiskIds.has(id)) {
-        const enabled = entries[id]?.enabled ?? info.certified;
+        const enabled = entries[id]?.enabled ?? info.platform?.includes("windows") ?? false;
         managedOnDisk.push({
           id, name: id, description: info.description,
-          source: "managed" as const, certified: info.certified, enabled,
+          source: "managed" as const, platform: info.platform ?? [], enabled,
           installed: false,
         });
       }
