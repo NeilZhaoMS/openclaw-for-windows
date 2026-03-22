@@ -618,23 +618,35 @@ function registerIpcHandlers(): void {
   ipcMain.handle("gateway:restart", async () => {
     mainWindow?.webContents.send("gateway:log", "[restart] 正在重启网关…");
 
-    // 1. Try graceful reload first (like `openclaw gateway restart` CLI)
-    //    This preserves weixin channel state and is much faster.
-    if (gwClient?.connected) {
+    // Use `openclaw gateway restart` CLI — this sends a graceful restart
+    // signal to the running gateway process, preserving weixin channel state.
+    const nodePath = resolveNodePath();
+    const entryPath = resolveOpenClawEntry();
+    if (fs.existsSync(nodePath) && fs.existsSync(entryPath)) {
       try {
-        mainWindow?.webContents.send("gateway:log", "[restart] 尝试热重载…");
-        await gwClient.reload();
-        mainWindow?.webContents.send("gateway:log", "[restart] 网关已热重载");
+        mainWindow?.webContents.send("gateway:log", "[restart] 执行 openclaw gateway restart…");
+        const { execSync } = require("child_process");
+        const stateDir = getOpenClawStateDir();
+        execSync(
+          `"${nodePath}" "${entryPath}" gateway restart`,
+          {
+            cwd: path.dirname(entryPath),
+            env: { ...process.env, OPENCLAW_STATE_DIR: stateDir },
+            windowsHide: true,
+            timeout: 60000,
+            stdio: "ignore",
+          }
+        );
+        mainWindow?.webContents.send("gateway:log", "[restart] 网关已重启");
         return;
       } catch (err: any) {
-        mainWindow?.webContents.send("gateway:log", `[restart] 热重载失败 (${err.message})，回退到硬重启…`);
+        mainWindow?.webContents.send("gateway:log", `[restart] CLI restart 失败 (${err.message})，回退到硬重启…`);
       }
     }
 
-    // 2. Fallback: hard kill + cold restart
+    // Fallback: hard kill + cold restart (loses weixin channel state)
     gwClient?.stop();
     stopGatewayProcess();
-    // Wait until the port is actually free (old process may take a moment to die)
     const portFreeDeadline = Date.now() + 8000;
     while (Date.now() < portFreeDeadline) {
       const still = await checkExistingGateway(gatewayPort);
