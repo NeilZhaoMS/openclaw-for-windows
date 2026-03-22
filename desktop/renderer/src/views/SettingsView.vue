@@ -346,11 +346,11 @@
           <span class="skill-count-label">{{ enabledCount }}/{{ builtinSkills.length }} 已启用</span>
         </div>
 
-        <!-- Certified Built-in -->
-        <div v-if="certifiedSkills.length" class="sub-label" style="font-size:12px; margin-top:4px">已认证 ({{ certifiedSkills.length }})</div>
-        <div v-if="certifiedSkills.length" class="card-group">
-          <div v-for="(skill, idx) in certifiedSkills" :key="skill.id" class="card-row"
-               :class="{ 'no-border': idx === certifiedSkills.length - 1 }">
+        <!-- Windows Built-in -->
+        <div v-if="windowsSkills.length" class="sub-label" style="font-size:12px; margin-top:4px">Windows 适配 ({{ windowsSkills.length }})</div>
+        <div v-if="windowsSkills.length" class="card-group">
+          <div v-for="(skill, idx) in windowsSkills" :key="skill.id" class="card-row"
+               :class="{ 'no-border': idx === windowsSkills.length - 1 }">
             <div class="skill-info">
               <div style="display:flex; align-items:center; gap:8px">
                 <span class="row-label">{{ skill.name }}</span>
@@ -362,11 +362,11 @@
           </div>
         </div>
 
-        <!-- Uncertified Built-in -->
-        <div v-if="uncertifiedSkills.length" class="sub-label" style="font-size:12px">未认证 ({{ uncertifiedSkills.length }})</div>
-        <div v-if="uncertifiedSkills.length" class="card-group">
-          <div v-for="(skill, idx) in uncertifiedSkills" :key="skill.id" class="card-row"
-               :class="{ 'no-border': idx === uncertifiedSkills.length - 1 }">
+        <!-- Other Platform Built-in -->
+        <div v-if="otherPlatformSkills.length" class="sub-label" style="font-size:12px">其他平台 ({{ otherPlatformSkills.length }})</div>
+        <div v-if="otherPlatformSkills.length" class="card-group">
+          <div v-for="(skill, idx) in otherPlatformSkills" :key="skill.id" class="card-row"
+               :class="{ 'no-border': idx === otherPlatformSkills.length - 1 }">
             <div class="skill-info">
               <div style="display:flex; align-items:center; gap:8px">
                 <span class="row-label">{{ skill.name }}</span>
@@ -390,11 +390,11 @@
           <span class="skill-count-label">{{ managedEnabledCount }}/{{ managedSkills.length }} 已启用</span>
         </div>
 
-        <!-- Certified Managed -->
-        <div v-if="certifiedManagedSkills.length" class="sub-label" style="font-size:12px; margin-top:4px">已认证 ({{ certifiedManagedSkills.length }})</div>
-        <div v-if="certifiedManagedSkills.length" class="card-group">
-          <div v-for="(skill, idx) in certifiedManagedSkills" :key="skill.id" class="card-row"
-               :class="{ 'no-border': idx === certifiedManagedSkills.length - 1 }">
+        <!-- Windows Managed -->
+        <div v-if="windowsManagedSkills.length" class="sub-label" style="font-size:12px; margin-top:4px">Windows 适配 ({{ windowsManagedSkills.length }})</div>
+        <div v-if="windowsManagedSkills.length" class="card-group">
+          <div v-for="(skill, idx) in windowsManagedSkills" :key="skill.id" class="card-row"
+               :class="{ 'no-border': idx === windowsManagedSkills.length - 1 }">
             <div class="skill-info">
               <div style="display:flex; align-items:center; gap:8px">
                 <span class="row-label">{{ skill.name }}</span>
@@ -407,11 +407,11 @@
           </div>
         </div>
 
-        <!-- Uncertified / Unknown Managed -->
-        <div v-if="uncertifiedManagedSkills.length" class="sub-label" style="font-size:12px">未认证 ({{ uncertifiedManagedSkills.length }})</div>
-        <div v-if="uncertifiedManagedSkills.length" class="card-group">
-          <div v-for="(skill, idx) in uncertifiedManagedSkills" :key="skill.id" class="card-row"
-               :class="{ 'no-border': idx === uncertifiedManagedSkills.length - 1 }">
+        <!-- Other Platform Managed -->
+        <div v-if="otherPlatformManagedSkills.length" class="sub-label" style="font-size:12px">其他平台 ({{ otherPlatformManagedSkills.length }})</div>
+        <div v-if="otherPlatformManagedSkills.length" class="card-group">
+          <div v-for="(skill, idx) in otherPlatformManagedSkills" :key="skill.id" class="card-row"
+               :class="{ 'no-border': idx === otherPlatformManagedSkills.length - 1 }">
             <div class="skill-info">
               <div style="display:flex; align-items:center; gap:8px">
                 <span class="row-label">{{ skill.name }}</span>
@@ -558,21 +558,21 @@ const builtinSkills = ref<SkillEntry[]>([]);
 const customSkills = ref<SkillEntry[]>([]);
 const managedSkills = ref<SkillEntry[]>([]);
 
-const certifiedSkills = computed(() =>
-  builtinSkills.value.filter(s => s.certified).sort((a, b) => a.name.localeCompare(b.name))
+const windowsSkills = computed(() =>
+  builtinSkills.value.filter(s => s.platform?.includes("windows")).sort((a, b) => a.name.localeCompare(b.name))
 );
-const uncertifiedSkills = computed(() =>
-  builtinSkills.value.filter(s => !s.certified).sort((a, b) => a.name.localeCompare(b.name))
+const otherPlatformSkills = computed(() =>
+  builtinSkills.value.filter(s => !s.platform?.includes("windows")).sort((a, b) => a.name.localeCompare(b.name))
 );
 const enabledCount = computed(() =>
   builtinSkills.value.filter(s => s.enabled).length
 );
 
-const certifiedManagedSkills = computed(() =>
-  managedSkills.value.filter(s => s.certified).sort((a, b) => a.name.localeCompare(b.name))
+const windowsManagedSkills = computed(() =>
+  managedSkills.value.filter(s => s.platform?.includes("windows")).sort((a, b) => a.name.localeCompare(b.name))
 );
-const uncertifiedManagedSkills = computed(() =>
-  managedSkills.value.filter(s => !s.certified).sort((a, b) => a.name.localeCompare(b.name))
+const otherPlatformManagedSkills = computed(() =>
+  managedSkills.value.filter(s => !s.platform?.includes("windows")).sort((a, b) => a.name.localeCompare(b.name))
 );
 const managedEnabledCount = computed(() =>
   managedSkills.value.filter(s => s.enabled).length

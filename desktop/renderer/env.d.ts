@@ -27,7 +27,7 @@ interface SkillEntry {
   name: string;
   description: string;
   source: 'builtin' | 'custom' | 'managed';
-  certified: boolean;
+  platform: string[];
   enabled: boolean;
   installed: boolean;
 }

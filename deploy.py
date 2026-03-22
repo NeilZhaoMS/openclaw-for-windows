@@ -18,7 +18,7 @@ from pathlib import Path
 
 from deployer.config import DeployerConfig
 from deployer.logger import DeployerLogger
-from deployer.skill_catalog import get_certified_skills, get_certified_managed_skills
+from deployer.skill_catalog import get_windows_skills, get_windows_managed_skills
 from deployer.skill_manager_ui import SkillManagerDialog
 from deployer.windows_setup import WindowsSetup, DEFAULT_NODE_DIR
 
@@ -611,10 +611,10 @@ class DeployerApp(tk.Tk):
             self._install_dir_var.set(d)
 
     def _on_skill_manager(self):
-        preselected = self._selected_skills if self._selected_skills is not None else get_certified_skills()
+        preselected = self._selected_skills if self._selected_skills is not None else get_windows_skills()
         preselected_managed = (self._selected_managed_skills
                                if self._selected_managed_skills is not None
-                               else get_certified_managed_skills())
+                               else get_windows_managed_skills())
         dialog = SkillManagerDialog(self, preselected=preselected,
                                     preselected_managed=preselected_managed)
         self.wait_window(dialog)
@@ -653,10 +653,10 @@ class DeployerApp(tk.Tk):
         else:
             self.config.set("npm.registry", "https://registry.npmmirror.com")
 
-        skills = self._selected_skills if self._selected_skills is not None else get_certified_skills()
+        skills = self._selected_skills if self._selected_skills is not None else get_windows_skills()
         managed_skills = (self._selected_managed_skills
                           if self._selected_managed_skills is not None
-                          else get_certified_managed_skills())
+                          else get_windows_managed_skills())
         self.config.set("skills.enable", True)
         self.config.set("skills.allowBundled", skills)
         self.config.set("skills.allowManaged", managed_skills)
@@ -872,7 +872,9 @@ class DeployerApp(tk.Tk):
             (65, "正在清理 Node 环境...",       ws._uninstall_clean_node),
             (75, "正在清理官方客户端...",        ws._uninstall_clean_official),
             (82, "正在移除桌面客户端...",        ws._uninstall_clean_desktop),
-            (90, "正在清理配置文件...",          ws._uninstall_clean_config),
+            (87, "正在删除权限管理工具...",      ws._uninstall_clean_permissions),
+            (90, "正在卸载 Sandboxie-Plus...",  ws._uninstall_sandboxie),
+            (94, "正在清理配置文件...",          ws._uninstall_clean_config),
             (97, "正在删除快捷方式...",          ws._uninstall_clean_shortcuts),
         ]
 

@@ -5,7 +5,7 @@ a = Analysis(
     ['deploy.py'],
     pathex=[],
     binaries=[],
-    datas=[('microclaw.ico', '.'), ('microclaw.png', '.'), ('dist/microclaw-portable.zip', '.'), ('dist/permissions-manager-portable.zip', '.'), ('scripts/generate-skill-snapshot.js', 'scripts'), ('skills', 'skills'), ('Sandbox/Sandboxie-Plus-x64-v1.17.2.exe', '.'), ('plugins/openclaw-weixin', 'plugins/openclaw-weixin')],
+    datas=[('microclaw.ico', '.'), ('uninstall_microclaw.ico', '.'), ('microclaw.png', '.'), ('dist/microclaw-portable.zip', '.'), ('dist/permissions-manager-portable.zip', '.'), ('scripts/generate-skill-snapshot.js', 'scripts'), ('skills', 'skills'), ('Sandbox/Sandboxie-Plus-x64-v1.17.2.exe', '.'), ('plugins/openclaw-weixin', 'plugins/openclaw-weixin')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
