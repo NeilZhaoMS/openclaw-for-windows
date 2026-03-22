@@ -1799,7 +1799,14 @@ class WindowsSetup:
         return None
 
     def _enable_weixin_in_config(self):
-        """Enable openclaw-weixin plugin in openclaw.json after installation."""
+        """Enable openclaw-weixin plugin in openclaw.json after installation.
+
+        Also fixes the ``sourcePath`` recorded by ``openclaw plugins install``:
+        the original value points to a PyInstaller temp directory that is
+        deleted after the installer exits.  We rewrite it to match the
+        permanent ``installPath`` so the gateway can resolve the plugin on
+        any machine.
+        """
         import json
         config_path = Path.home() / ".openclaw" / "openclaw.json"
         try:
@@ -1807,6 +1814,17 @@ class WindowsSetup:
             plugins = config.setdefault("plugins", {})
             entries = plugins.setdefault("entries", {})
             entries.setdefault("openclaw-weixin", {})["enabled"] = True
+
+            # Fix sourcePath → installPath so it survives across machines
+            installs = plugins.get("installs", {})
+            wx_install = installs.get("openclaw-weixin")
+            if isinstance(wx_install, dict):
+                install_path = wx_install.get("installPath", "")
+                if install_path:
+                    wx_install["source"] = "path"
+                    wx_install["sourcePath"] = install_path
+                    self.log.info(f"  已将 sourcePath 修正为 {install_path}")
+
             config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
             self.log.info("  已在配置中启用微信插件")
         except Exception as e:

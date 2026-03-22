@@ -1,5 +1,4 @@
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 
 import type { OpenClawConfig } from "openclaw/plugin-sdk";
@@ -43,7 +42,7 @@ function resolveLogFileName(file: string): string {
 }
 
 function mainLogDir(): string {
-  return path.join(os.tmpdir(), "openclaw");
+  return path.join("/tmp", "openclaw");
 }
 
 function getConfiguredUploadUrl(config: OpenClawConfig): string | undefined {

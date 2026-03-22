@@ -79,14 +79,14 @@ const taskStore = useTaskStore();
 
 // ── Gateway loading gate ──
 // Once the first WS connection succeeds and the progress bar finishes,
-// never show loading screen again.
-const initialConnectionEstablished = ref(false);
-const gatewayReady = computed(() => initialConnectionEstablished.value);
+// the loading screen hides.  It reappears on explicit gateway restart
+// (e.g. from the Plugins page) via gateway.resetReady().
+const gatewayReady = computed(() => gateway.ready);
 
 // Delay hiding the loading screen so the progress bar can animate to 100%
 function markConnected() {
-  if (initialConnectionEstablished.value) return;
-  setTimeout(() => { initialConnectionEstablished.value = true; }, 600);
+  if (gateway.ready) return;
+  setTimeout(() => { gateway.markReady(); }, 600);
 }
 
 function handleRetry() {

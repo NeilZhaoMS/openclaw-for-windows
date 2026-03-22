@@ -88,9 +88,11 @@ import { ref, onMounted, onUnmounted, nextTick } from "vue";
 import { useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { useChatStore } from "@/stores/chat";
+import { useGatewayStore } from "@/stores/gateway";
 
 const router = useRouter();
 const chatStore = useChatStore();
+const gatewayStore = useGatewayStore();
 
 const weixinEnabled = ref(false);
 const weixinInstalled = ref(true);
@@ -208,10 +210,16 @@ async function restartGateway() {
   restarting.value = true;
   restartDone.value = false;
   try {
+    // Reset loading gate so App.vue shows the GatewayLoading overlay
+    gatewayStore.resetReady();
+    chatStore.wsConnected = false;
     await window.openclaw.gateway.restart();
-    restartDone.value = true;
-    ElMessage.success("网关已重启");
+    // Navigate to home — the loading overlay will show until the
+    // new gateway connects and App.vue's onWsConnected fires.
+    router.push("/home");
   } catch (err: any) {
+    // Restore the gate so the user isn't stuck on loading
+    gatewayStore.markReady();
     ElMessage.error("重启失败: " + (err.message || err));
   } finally {
     restarting.value = false;
