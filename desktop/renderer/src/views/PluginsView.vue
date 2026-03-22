@@ -115,6 +115,7 @@ onMounted(async () => {
     weixinEnabled.value = status.enabled;
     weixinInstalled.value = status.installed;
     loginSuccess.value = status.loggedIn;
+    gatewayStore.weixinLoggedIn = status.loggedIn;
     // Restore login-in-progress state if login process is still running
     if (status.loginInProgress && !status.loggedIn) {
       loginActive.value = true;
@@ -139,8 +140,10 @@ onMounted(async () => {
       try {
         const status = await window.openclaw.plugin.weixin.getStatus();
         loginSuccess.value = status.loggedIn;
+        gatewayStore.weixinLoggedIn = status.loggedIn;
       } catch {
         loginSuccess.value = true;
+        gatewayStore.weixinLoggedIn = true;
       }
       ElMessage.success("微信登录成功");
     } else {
@@ -148,6 +151,7 @@ onMounted(async () => {
       try {
         const status = await window.openclaw.plugin.weixin.getStatus();
         loginSuccess.value = status.loggedIn;
+        gatewayStore.weixinLoggedIn = status.loggedIn;
       } catch {}
       if (!loginSuccess.value) {
         ElMessage.warning("登录已结束");
@@ -219,6 +223,7 @@ async function restartGateway() {
       weixinEnabled.value = status.enabled;
       weixinInstalled.value = status.installed;
       loginSuccess.value = status.loggedIn;
+      gatewayStore.weixinLoggedIn = status.loggedIn;
     } catch {}
   } catch (err: any) {
     ElMessage.error("重启失败: " + (err.message || err));

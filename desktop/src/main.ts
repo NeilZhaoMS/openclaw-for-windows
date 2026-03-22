@@ -68,6 +68,10 @@ let weixinLoginProcess: ChildProcess | null = null;
 let pendingIntegrityResult: IntegrityResult | null = null;
 let healthCheckInterval: ReturnType<typeof setInterval> | null = null;
 let gatewayRestarting = false;
+/** True when we spawned the gateway ourselves (vs. connecting to an existing one). */
+let gatewaySpawnedByUs = false;
+/** Tracks whether the post-spawn channel kick has already fired. */
+let postSpawnRestartDone = false;
 
 // ---------------------------------------------------------------------------
 // Skill file watcher — detects mid-session tampering
@@ -133,6 +137,36 @@ function readConfig(): any {
 function isConfigured(): boolean {
   const config = readConfig();
   return !!(config?.gateway);
+}
+
+/**
+ * Ensure any enabled plugin in plugins.entries is also listed in plugins.allow.
+ * This makes the gateway load plugins synchronously at startup instead of
+ * async auto-discovery, preventing the race where channels miss the initial sweep.
+ */
+function ensurePluginsAllow(): void {
+  try {
+    const config = readConfig();
+    if (!config?.plugins?.entries) return;
+    const entries = config.plugins.entries as Record<string, { enabled?: boolean }>;
+    const enabledIds = Object.keys(entries).filter((id) => entries[id].enabled);
+    if (enabledIds.length === 0) return;
+
+    if (!config.plugins.allow) config.plugins.allow = [];
+    let changed = false;
+    for (const id of enabledIds) {
+      if (!config.plugins.allow.includes(id)) {
+        config.plugins.allow.push(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2), "utf-8");
+      console.log(`[config] Updated plugins.allow: ${config.plugins.allow.join(", ")}`);
+    }
+  } catch (err) {
+    console.error("[config] Failed to update plugins.allow:", err);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +345,44 @@ function stopGatewayProcess(): void {
   }
 }
 
+/**
+ * Send SIGUSR1 to the gateway process to trigger an in-process restart.
+ * This preserves plugin registrations so channels (like weixin) start correctly.
+ * Returns true if the signal was sent successfully.
+ */
+function signalGatewayRestart(): boolean {
+  if (!gatewayProcess?.pid) {
+    // No child process ref — try to find the gateway PID from the port
+    try {
+      const result = require("child_process").execSync(
+        `netstat -ano | findstr "LISTENING" | findstr ":${gatewayPort} "`,
+        { windowsHide: true, encoding: "utf-8", timeout: 5000 }
+      );
+      for (const line of result.split("\n")) {
+        const m = line.trim().match(/(\d+)\s*$/);
+        if (m && m[1] !== "0") {
+          const pid = parseInt(m[1], 10);
+          console.log(`[gateway] sending SIGUSR1 to PID ${pid} (found via port ${gatewayPort})`);
+          process.kill(pid, "SIGUSR1");
+          mainWindow?.webContents.send("gateway:log", "[restart] 已发送 SIGUSR1 信号 (in-process restart)");
+          return true;
+        }
+      }
+    } catch {}
+    console.log("[gateway] no gateway process found for SIGUSR1");
+    return false;
+  }
+  try {
+    console.log(`[gateway] sending SIGUSR1 to gateway PID ${gatewayProcess.pid}`);
+    process.kill(gatewayProcess.pid, "SIGUSR1");
+    mainWindow?.webContents.send("gateway:log", "[restart] 已发送 SIGUSR1 信号 (in-process restart)");
+    return true;
+  } catch (err: any) {
+    console.error(`[gateway] SIGUSR1 failed: ${err.message}`);
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Health monitor — auto-restart gateway if it goes down
 // ---------------------------------------------------------------------------
@@ -386,10 +458,15 @@ async function startGatewayInner(): Promise<void> {
   const configuredPort = config?.gateway?.port || 18789;
   gatewayPort = configuredPort;
 
+  // Ensure plugins.allow includes enabled plugins so they load synchronously
+  // (avoids the race where auto-discovered plugins miss the channel-start sweep)
+  ensurePluginsAllow();
+
   // If gateway is already healthy, just connect WS and return — no new terminal
   const alreadyRunning = await checkExistingGateway(configuredPort);
   if (alreadyRunning) {
     console.log(`[gateway] Already healthy on port ${configuredPort} — skipping spawn`);
+    gatewaySpawnedByUs = false;
     gatewayStatus = "running";
     mainWindow?.webContents.send("gateway:status", "running");
     connectGatewayWs();
@@ -476,6 +553,8 @@ async function startGatewayInner(): Promise<void> {
   });
 
   gatewayProcess = child;
+  gatewaySpawnedByUs = true;
+  postSpawnRestartDone = false;
 
   // Forward stdout/stderr to the renderer's gateway log viewer
   child.stdout?.on("data", (data: Buffer) => {
@@ -570,6 +649,22 @@ function connectGatewayWs(): void {
       const sessionDefaults = snapshot?.sessionDefaults as Record<string, unknown> | undefined;
       const mainSessionKey = sessionDefaults?.mainSessionKey as string | undefined;
       mainWindow?.webContents.send("gateway:ws-connected", mainSessionKey || null);
+
+      // After a fresh spawn, auto-discovered plugins (like weixin) may miss
+      // the initial channel-start sweep. Send a chat message to openclaw
+      // asking it to restart the gateway (triggers in-process restart).
+      if (gatewaySpawnedByUs && !postSpawnRestartDone) {
+        postSpawnRestartDone = true;
+        setTimeout(async () => {
+          console.log("[gateway-ws] post-spawn: asking openclaw to restart gateway");
+          mainWindow?.webContents.send("gateway:log", "[startup] 正在请求 openclaw 重启网关以激活插件通道…");
+          try {
+            await gwClient?.sendChat(mainSessionKey || "main", "/gateway restart");
+          } catch (err: any) {
+            console.error("[gateway-ws] post-spawn restart chat failed:", err.message);
+          }
+        }, 5000);
+      }
     },
     onDisconnected: (reason) => {
       console.log(`[gateway-ws] disconnected: ${reason}`);
@@ -618,16 +713,15 @@ function registerIpcHandlers(): void {
   ipcMain.handle("gateway:restart", async () => {
     mainWindow?.webContents.send("gateway:log", "[restart] 正在重启网关…");
 
-    // 1. Try graceful reload first (like `openclaw gateway restart` CLI)
-    //    This preserves weixin channel state and is much faster.
+    // 1. Try asking openclaw to restart via chat message (in-process restart)
     if (gwClient?.connected) {
       try {
-        mainWindow?.webContents.send("gateway:log", "[restart] 尝试热重载…");
-        await gwClient.reload();
-        mainWindow?.webContents.send("gateway:log", "[restart] 网关已热重载");
+        mainWindow?.webContents.send("gateway:log", "[restart] 发送重启指令…");
+        await gwClient.sendChat("main", "/gateway restart");
+        mainWindow?.webContents.send("gateway:log", "[restart] 已发送重启指令，等待网关重启…");
         return;
       } catch (err: any) {
-        mainWindow?.webContents.send("gateway:log", `[restart] 热重载失败 (${err.message})，回退到硬重启…`);
+        mainWindow?.webContents.send("gateway:log", `[restart] 指令发送失败 (${err.message})，回退到硬重启…`);
       }
     }
 
@@ -902,6 +996,11 @@ function registerIpcHandlers(): void {
     if (!config.plugins.entries) config.plugins.entries = {};
     if (!config.plugins.entries["openclaw-weixin"]) config.plugins.entries["openclaw-weixin"] = {};
     config.plugins.entries["openclaw-weixin"].enabled = enabled;
+    // Ensure plugins.allow includes openclaw-weixin so the gateway loads it synchronously
+    if (!config.plugins.allow) config.plugins.allow = [];
+    if (enabled && !config.plugins.allow.includes("openclaw-weixin")) {
+      config.plugins.allow.push("openclaw-weixin");
+    }
     const stateDir = getOpenClawStateDir();
     fs.mkdirSync(stateDir, { recursive: true });
     fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2), "utf-8");
@@ -946,6 +1045,18 @@ function registerIpcHandlers(): void {
         weixinLoginProcess = null;
         mainWindow?.webContents.send("plugin:weixin:login-done", { code });
         if (!settled) { settled = true; resolve({ ok: code === 0, error: code !== 0 ? `Exit code ${code}` : undefined }); }
+        // After successful login, ask openclaw to restart gateway so weixin channel starts
+        if (code === 0) {
+          console.log("[weixin-login] Login succeeded — asking openclaw to restart gateway");
+          mainWindow?.webContents.send("gateway:log", "[weixin] 登录成功，正在重启网关以激活微信通道…");
+          setTimeout(async () => {
+            try {
+              await gwClient?.sendChat("main", "/gateway restart");
+            } catch (err: any) {
+              console.error("[weixin-login] restart chat failed:", err.message);
+            }
+          }, 2000);
+        }
       });
       setTimeout(() => {
         if (!settled) {

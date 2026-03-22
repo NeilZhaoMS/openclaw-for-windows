@@ -188,6 +188,8 @@ onMounted(async () => {
     chatStore.loadHistory();
     // Fetch scheduled tasks now that gateway is connected
     taskStore.fetchTasks();
+    // Refresh WeChat login status (important after gateway restart)
+    gateway.refreshWeixinStatus();
   });
   unsubWsDisconnected = window.openclaw.gateway.onWsDisconnected(() => {
     chatStore.wsConnected = false;

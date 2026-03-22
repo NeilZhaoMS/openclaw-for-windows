@@ -157,15 +157,13 @@ const sessionStore = useSessionStore();
 
 const tasksExpanded = ref(true);
 const weixinExpanded = ref(true);
-const weixinLoggedIn = ref(false);
 
-// Check WeChat login status on mount
-onMounted(async () => {
-  try {
-    const status = await window.openclaw.plugin.weixin.getStatus();
-    weixinLoggedIn.value = status.loggedIn;
-  } catch {}
+// Check WeChat login status on mount (uses shared store so it stays in sync)
+onMounted(() => {
+  gateway.refreshWeixinStatus();
 });
+
+const weixinLoggedIn = computed(() => gateway.weixinLoggedIn);
 
 // Sessions active in the last 5 minutes or currently streaming are "ACTIVE"
 const ACTIVE_THRESHOLD = 5 * 60 * 1000;
