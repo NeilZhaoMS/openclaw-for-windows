@@ -56,8 +56,9 @@ desktop/renderer/dist/
 desktop/release/
 desktop/resources/
 
-# Claude
-.claude/
+# Claude (keep .claude/commands/ tracked for shared slash commands)
+.claude/*
+!.claude/commands/
 
 # Permissions Manager (Electron + Vue)
 permissions-manager/node_modules/
