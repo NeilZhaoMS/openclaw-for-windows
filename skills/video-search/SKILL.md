@@ -1,6 +1,6 @@
 ---
 name: video-search
-description: Video search via Bing Videos + Edge (no API key). Use for ALL video search queries. Triggers on: watch, video, youtube, tutorial, see video, find video, etc. Default: Bing.com/videos + Microsoft Edge.
+description: "Video search via Bing Videos + Edge (no API key). Use for ALL video search queries. Triggers on: watch, video, youtube, tutorial, see video, find video, etc. Default: Bing.com/videos + Microsoft Edge."
 ---
 
 # Video Search Skill (Bing Videos + Edge)

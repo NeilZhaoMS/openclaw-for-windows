@@ -1,6 +1,6 @@
 ---
 name: image-search
-description: Image search via Bing Images + Edge (no API key). Use for ALL image search queries. Triggers on: image, picture, photo, find image, show me, etc. Default: Bing.com/images + Microsoft Edge.
+description: "Image search via Bing Images + Edge (no API key). Use for ALL image search queries. Triggers on: image, picture, photo, find image, show me, etc. Default: Bing.com/images + Microsoft Edge."
 ---
 
 # Image Search Skill (Bing Images + Edge)

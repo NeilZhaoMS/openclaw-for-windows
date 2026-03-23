@@ -1,6 +1,6 @@
 ---
 name: web-search
-description: Web search via Bing + Edge (no API key). Use for ALL search queries on Windows. Triggers on: search, look up, find online, research, google, bing, etc. Default: Bing.com + Microsoft Edge.
+description: "Web search via Bing + Edge (no API key). Use for ALL search queries on Windows. Triggers on: search, look up, find online, research, google, bing, etc. Default: Bing.com + Microsoft Edge."
 ---
 
 # Web Search Skill (Bing + Edge)
