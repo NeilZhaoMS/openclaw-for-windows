@@ -1,0 +1,26 @@
+{
+  "name": "video-search",
+  "version": "1.0.0",
+  "description": "Video search via Bing Videos + Edge (no API key required)",
+  "author": "OpenClaw User",
+  "license": "MIT",
+  "tags": ["video", "search", "bing", "edge", "youtube"],
+  "entryPoint": "scripts/bing_video_search.py",
+  "requirements": {
+    "python": ">=3.8",
+    "packages": ["playwright"],
+    "setup": "scripts/setup.ps1"
+  },
+  "triggers": [
+    "watch",
+    "video",
+    "youtube",
+    "tutorial",
+    "see video",
+    "find video",
+    "video search",
+    "clip",
+    "film"
+  ],
+  "priority": "high"
+}

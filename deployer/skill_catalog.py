@@ -82,11 +82,13 @@ SKILL_CATALOG: dict[str, SkillInfo] = {
 MANAGED_SKILL_CATALOG: dict[str, SkillInfo] = {
     # "microsoft-speedbird":        {"description": "Microsoft Speedbird 内部技能",                              "platform": ["windows"]},
     "microsoft-workiq":           {"description": "Microsoft 365 搜索与交互（邮件/文件/聊天/日历/人员）via WorkIQ MCP", "platform": ["windows", "macos", "linux"]},
-    "microsoft-browser-control":  {"description": "本地浏览器自动化控制（导航/截图/表单/数据提取）via Playwright",       "platform": ["windows", "macos", "linux"]},
+    "playwright-browser":         {"description": "本地浏览器自动化控制（默认 Edge，导航/截图/表单/数据提取）via Playwright",  "platform": ["windows", "macos", "linux"]},
     "excel-xlsx":                 {"description": "Microsoft Excel 工作簿创建与编辑",                            "platform": ["windows"]},
     "powerpoint-pptx":            {"description": "Microsoft PowerPoint 演示文稿创建与编辑",                     "platform": ["windows"]},
     "word-docx":                  {"description": "Microsoft Word 文档创建与编辑",                               "platform": ["windows"]},
-    "bing-image-search-mcp":      {"description": "Bing 图片搜索（需 API 密钥）",                               "platform": ["windows"]},
+    "web-search":                 {"description": "Bing 网页搜索（无需 API 密钥，通过 Edge 浏览器）",            "platform": ["windows"]},
+    "image-search":               {"description": "Bing 图片搜索（无需 API 密钥，通过 Edge 浏览器）",            "platform": ["windows"]},
+    "video-search":               {"description": "Bing 视频搜索（无需 API 密钥，通过 Edge 浏览器）",            "platform": ["windows"]},
 }
 
 
