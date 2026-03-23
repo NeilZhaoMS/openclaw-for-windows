@@ -352,9 +352,9 @@
           <div v-for="(skill, idx) in windowsSkills" :key="skill.id" class="card-row"
                :class="{ 'no-border': idx === windowsSkills.length - 1 }">
             <div class="skill-info">
-              <div style="display:flex; align-items:center; gap:8px">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap">
                 <span class="row-label">{{ skill.name }}</span>
-                <span class="badge badge-green">已认证</span>
+                <span v-for="p in skill.platform" :key="p" class="badge platform-tag" :class="'platform-' + p">{{ platformLabel(p) }}</span>
               </div>
               <span class="skill-desc">{{ skill.description }}</span>
             </div>
@@ -368,9 +368,9 @@
           <div v-for="(skill, idx) in otherPlatformSkills" :key="skill.id" class="card-row"
                :class="{ 'no-border': idx === otherPlatformSkills.length - 1 }">
             <div class="skill-info">
-              <div style="display:flex; align-items:center; gap:8px">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap">
                 <span class="row-label">{{ skill.name }}</span>
-                <span class="badge badge-orange">未认证</span>
+                <span v-for="p in skill.platform" :key="p" class="badge platform-tag" :class="'platform-' + p">{{ platformLabel(p) }}</span>
               </div>
               <span class="skill-desc">{{ skill.description }}</span>
             </div>
@@ -396,9 +396,9 @@
           <div v-for="(skill, idx) in windowsManagedSkills" :key="skill.id" class="card-row"
                :class="{ 'no-border': idx === windowsManagedSkills.length - 1 }">
             <div class="skill-info">
-              <div style="display:flex; align-items:center; gap:8px">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap">
                 <span class="row-label">{{ skill.name }}</span>
-                <span class="badge badge-green">已认证</span>
+                <span v-for="p in skill.platform" :key="p" class="badge platform-tag" :class="'platform-' + p">{{ platformLabel(p) }}</span>
                 <span v-if="!skill.installed" class="badge badge-gray">未安装</span>
               </div>
               <span class="skill-desc">{{ skill.description }}</span>
@@ -413,9 +413,9 @@
           <div v-for="(skill, idx) in otherPlatformManagedSkills" :key="skill.id" class="card-row"
                :class="{ 'no-border': idx === otherPlatformManagedSkills.length - 1 }">
             <div class="skill-info">
-              <div style="display:flex; align-items:center; gap:8px">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap">
                 <span class="row-label">{{ skill.name }}</span>
-                <span class="badge badge-orange">未认证</span>
+                <span v-for="p in skill.platform" :key="p" class="badge platform-tag" :class="'platform-' + p">{{ platformLabel(p) }}</span>
                 <span v-if="!skill.installed" class="badge badge-gray">未安装</span>
               </div>
               <span class="skill-desc">{{ skill.description }}</span>
@@ -577,6 +577,11 @@ const otherPlatformManagedSkills = computed(() =>
 const managedEnabledCount = computed(() =>
   managedSkills.value.filter(s => s.enabled).length
 );
+
+function platformLabel(p: string): string {
+  const labels: Record<string, string> = { windows: "Windows", macos: "macOS", linux: "Linux" };
+  return labels[p] ?? p;
+}
 
 async function toggleSkill(skillId: string, enabled: boolean) {
   const skill = builtinSkills.value.find(s => s.id === skillId);
@@ -1443,6 +1448,29 @@ async function clearChatHistory() {
   background: rgba(255, 149, 0, 0.12);
   color: #ff9500;
   border: 1px solid rgba(255, 149, 0, 0.25);
+}
+
+.platform-tag {
+  font-size: 11px;
+  padding: 1px 8px;
+}
+
+.platform-windows {
+  background: rgba(0, 122, 255, 0.10);
+  color: #007aff;
+  border: 1px solid rgba(0, 122, 255, 0.22);
+}
+
+.platform-macos {
+  background: rgba(88, 86, 214, 0.10);
+  color: #5856d6;
+  border: 1px solid rgba(88, 86, 214, 0.22);
+}
+
+.platform-linux {
+  background: rgba(255, 149, 0, 0.10);
+  color: #ff9500;
+  border: 1px solid rgba(255, 149, 0, 0.22);
 }
 
 .badge-gray {

@@ -389,7 +389,7 @@ class DeployerApp(tk.Tk):
 
         self._skill_status = tk.Label(
             options_group,
-            text="当前使用默认认证技能。",
+            text="当前使用默认 Windows 适配技能。",
             font=self._font_small,
             bg=PAGE_BG,
             fg=MUTED_TEXT,
