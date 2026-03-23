@@ -2805,6 +2805,18 @@ class WindowsSetup:
         if removed == 0:
             self.log.info("  未发现快捷方式")
 
+        # Notify Windows Explorer to refresh the desktop so deleted icons disappear
+        if removed > 0:
+            try:
+                import ctypes
+                SHCNE_ASSOCCHANGED = 0x08000000
+                SHCNF_IDLIST = 0x0000
+                ctypes.windll.shell32.SHChangeNotify(
+                    SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None
+                )
+            except Exception:
+                pass
+
     def uninstall(self) -> bool:
         """Full uninstall: stop services, clean up everything."""
         self._uninstall_stop_daemon()
