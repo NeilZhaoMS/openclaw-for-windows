@@ -784,7 +784,7 @@ class WindowsSetup:
     def install_openclaw_windows(self) -> bool:
         """Install openclaw via npm on Windows."""
         channel = self.cfg.get("openclaw.channel", "stable")
-        tag = "latest" if channel == "stable" else channel
+        tag = "2026.3.12" if channel == "stable" else channel
         # Validate tag before passing to subprocess
         if not re.match(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}$', tag):
             self.log.error(f"Invalid npm tag: {tag!r}")
