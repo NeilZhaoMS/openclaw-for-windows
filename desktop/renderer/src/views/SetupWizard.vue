@@ -68,13 +68,13 @@
           <el-button @click="step = 1">上一步</el-button>
           <el-button @click="skipSetup" text>稍后配置</el-button>
           <el-button type="primary" @click="saveAndFinish" :loading="saving">
-            完成配置
+            完成并进入系统 →
           </el-button>
         </div>
       </div>
 
       <!-- Step 3: Done -->
-      <div v-if="step === 3" class="step-content">
+      <div v-if="step === 4" class="step-content">
         <h2>配置完成</h2>
         <p class="step-desc">{{ statusText }}</p>
         <div class="spinner" v-if="launching"></div>
@@ -202,6 +202,8 @@ async function skipSetup() {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 32px;
+  max-height: 90vh;
+  overflow-y: auto;
 }
 
 .wizard-steps {

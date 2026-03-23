@@ -1,0 +1,18 @@
+appId: ai.openclaw.permissions-manager
+productName: MicroClawPermissions
+copyright: Copyright © 2026 MicroClaw
+
+directories:
+  output: release
+
+win:
+  target: dir
+  icon: assets/permissions.ico
+  signDlls: false
+  sign: null
+
+files:
+  - dist/**/*
+  - renderer/dist/**/*
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,readme.md,README,readme}"
+  - "!**/node_modules/.cache"

@@ -3,18 +3,20 @@
     <!-- Chat header -->
     <div class="chat-header">
       <div class="chat-header__left">
-        <span class="chat-title">{{ currentAgent?.name || "选择一个智能体" }}</span>
-        <span class="chat-session-key" v-if="chatStore.sessionKey">{{ chatStore.sessionKey }}</span>
+        <span class="chat-title">{{ sessionTitle }}</span>
       </div>
       <div class="chat-header__right">
+        <button class="header-btn" @click="goHome" title="返回首页">
+          ← 首页
+        </button>
         <button class="header-btn" @click="createNewChat" title="新对话">
-          + 新对话
+          + 新任务
         </button>
       </div>
     </div>
 
     <!-- Chat thread -->
-    <div class="chat-thread" ref="threadRef" @scroll="handleScroll">
+    <div class="chat-thread" ref="threadRef" @scroll="handleScroll" @click="handleThreadClick">
       <!-- Loading -->
       <div v-if="chatStore.loading" class="chat-empty">
         <div class="chat-empty__hint">加载中…</div>
@@ -22,8 +24,9 @@
 
       <!-- Empty state -->
       <div v-else-if="chatStore.messages.length === 0 && !chatStore.streaming" class="chat-empty">
-        <div class="chat-empty__title">OpenClaw</div>
-        <div class="chat-empty__hint">选择一个智能体，开始对话</div>
+        <div class="chat-empty__logo"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
+        <div class="chat-empty__title">MicroClaw</div>
+        <div class="chat-empty__hint">输入指令开始新任务</div>
       </div>
 
       <!-- Grouped messages -->
@@ -45,7 +48,7 @@
                 @click="copyMessage(getMessageText(msg))"
                 :title="copyTooltip"
               >
-                {{ justCopied ? '✓' : '⎘' }}
+                {{ justCopied ? '✓' : '' }}<svg v-if="!justCopied" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               </button>
               <div
                 v-if="group.normalizedRole === 'assistant'"
@@ -94,7 +97,7 @@
 
     <!-- Compose area -->
     <div class="chat-compose">
-      <div class="chat-compose__row">
+      <div class="chat-compose__wrapper">
         <textarea
           ref="inputRef"
           v-model="inputText"
@@ -104,40 +107,45 @@
           rows="1"
           :disabled="!chatStore.wsConnected"
         ></textarea>
-        <div class="chat-compose__actions">
-          <button
-            v-if="chatStore.streaming"
-            class="compose-btn compose-btn--stop"
-            @click="handleAbort"
-            title="停止生成"
-          >
-            停止
-          </button>
-          <button
-            v-else
-            class="compose-btn compose-btn--send"
-            @click="handleSend"
-            :disabled="!inputText.trim() || !chatStore.wsConnected"
-            title="发送"
-          >
-            发送<kbd class="btn-kbd">↵</kbd>
-          </button>
-        </div>
+        <button
+          v-if="chatStore.streaming"
+          class="compose-circle-btn stop"
+          @click="handleAbort"
+          title="停止生成"
+        >
+          ■
+        </button>
+        <button
+          v-else
+          class="compose-circle-btn send"
+          :class="{ active: inputText.trim() && chatStore.wsConnected }"
+          @click="handleSend"
+          :disabled="!inputText.trim() || !chatStore.wsConnected"
+          title="发送"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 2L11 13" /><path d="M22 2L15 22L11 13L2 9L22 2Z" />
+          </svg>
+        </button>
       </div>
+      <div class="chat-compose__hint">MicroClaw 已接入端到端加密防护。按 Enter 发送指令。</div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useChatStore } from "@/stores/chat";
 import { useAgentStore } from "@/stores/agents";
+import { useSessionStore } from "@/stores/sessions";
 import { renderMarkdown } from "@/utils/markdown";
 
 const route = useRoute();
+const router = useRouter();
 const chatStore = useChatStore();
 const agentStore = useAgentStore();
+const sessionStore = useSessionStore();
 
 const inputText = ref("");
 const inputRef = ref<HTMLTextAreaElement>();
@@ -146,14 +154,32 @@ const showNewMessages = ref(false);
 const justCopied = ref(false);
 let isUserScrolledUp = false;
 
+// Pre-fill input from pending prompt (e.g. 一键部署)
+watch(
+  () => chatStore.pendingPrompt,
+  (prompt) => {
+    if (prompt) {
+      inputText.value = prompt;
+      chatStore.pendingPrompt = null;
+      nextTick(() => autoResize());
+    }
+  },
+  { immediate: true }
+);
+
 const currentAgent = computed(() => {
   const agentId = (route.params.agentId as string) || agentStore.currentAgentId;
   return agentStore.agents.find((a) => a.id === agentId);
 });
 
+const sessionTitle = computed(() => {
+  const s = sessionStore.sessions.find((s) => s.key === chatStore.sessionKey);
+  return s?.title || currentAgent.value?.name || 'MicroClaw';
+});
+
 const composePlaceholder = computed(() =>
   chatStore.wsConnected
-    ? "输入消息 (↩ 发送, Shift+↩ 换行)"
+    ? "键入指令执行任务，或通过自然语言开启交互..."
     : "等待 Gateway 连接…"
 );
 
@@ -283,6 +309,22 @@ async function handleAbort() {
 function createNewChat() {
   chatStore.newSession();
 }
+
+function goHome() {
+  router.push('/home');
+}
+
+// Intercept clicks on <a> tags in rendered markdown to open in default browser
+function handleThreadClick(e: MouseEvent) {
+  const target = (e.target as HTMLElement)?.closest?.('a');
+  if (!target) return;
+  const href = target.getAttribute('href');
+  if (href && (href.startsWith('http://') || href.startsWith('https://'))) {
+    e.preventDefault();
+    e.stopPropagation();
+    window.openclaw.shell.openExternal(href);
+  }
+}
 </script>
 
 <style scoped>
@@ -296,9 +338,9 @@ function createNewChat() {
 
 /* ── Header ── */
 .chat-header {
-  height: 48px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--border);
+  height: 54px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border-light);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -313,9 +355,10 @@ function createNewChat() {
 }
 
 .chat-title {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   color: var(--text-primary);
+  letter-spacing: -0.02em;
 }
 
 .chat-session-key {
@@ -333,18 +376,21 @@ function createNewChat() {
 }
 
 .header-btn {
-  padding: 4px 12px;
+  padding: 5px 14px;
   font-size: 12px;
-  color: var(--accent);
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  color: var(--text-secondary);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-light);
+  border-radius: 8px;
   cursor: pointer;
   transition: all 0.15s;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 
 .header-btn:hover:not(:disabled) {
   background: var(--accent-subtle);
+  color: var(--accent);
   border-color: var(--accent);
 }
 
@@ -358,7 +404,7 @@ function createNewChat() {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 20px 16px;
+  padding: 24px 20px;
   min-height: 0;
 }
 
@@ -373,16 +419,29 @@ function createNewChat() {
   padding-bottom: 60px;
 }
 
+.chat-empty__logo {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #2563eb, #4f8ef7);
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  margin-bottom: 8px;
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.2);
+}
+
 .chat-empty__title {
   font-size: 28px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  letter-spacing: -0.02em;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.04em;
 }
 
 .chat-empty__hint {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--text-muted);
+  font-weight: 400;
 }
 
 /* ── Chat Group (Slack-style) ── */
@@ -419,7 +478,7 @@ function createNewChat() {
 .chat-avatar {
   width: 36px;
   height: 36px;
-  border-radius: 8px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
   font-weight: 600;
@@ -445,11 +504,12 @@ function createNewChat() {
   display: inline-block;
   background: var(--bg-secondary);
   border: 1px solid var(--border-light);
-  border-radius: 12px;
-  padding: 10px 14px;
+  border-radius: 14px;
+  padding: 12px 16px;
   max-width: 100%;
   word-wrap: break-word;
   transition: border-color 0.15s;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.02);
 }
 
 .chat-bubble.has-copy {
@@ -460,7 +520,8 @@ function createNewChat() {
   background: var(--msg-user-bg);
   color: var(--msg-user-text);
   border-color: var(--msg-user-bg);
-  border-radius: 12px 4px 12px 12px;
+  border-radius: 14px 4px 14px 14px;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.15);
 }
 
 .chat-bubble.streaming {
@@ -519,10 +580,11 @@ function createNewChat() {
 /* ── Chat text / Markdown ── */
 .chat-text {
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 1.65;
   word-wrap: break-word;
   overflow-wrap: break-word;
   color: var(--text-primary);
+  font-weight: 400;
 }
 
 .chat-text--user {
@@ -694,26 +756,34 @@ function createNewChat() {
 /* ── Compose ── */
 .chat-compose {
   flex-shrink: 0;
-  padding: 10px 20px 16px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-secondary);
+  padding: 12px 20px 16px;
+  background: var(--bg-primary);
 }
 
-.chat-compose__row {
+.chat-compose__wrapper {
   display: flex;
-  align-items: stretch;
-  gap: 10px;
+  align-items: center;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  padding: 5px 5px 5px 20px;
+  box-shadow: var(--card-shadow);
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
-.chat-compose__row textarea {
+.chat-compose__wrapper:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-subtle), var(--card-shadow);
+}
+
+.chat-compose__wrapper textarea {
   flex: 1;
-  height: 40px;
-  min-height: 40px;
-  max-height: 150px;
-  padding: 9px 12px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 120px;
+  padding: 8px 0;
+  background: transparent;
+  border: none;
   color: var(--text-primary);
   font-size: 14px;
   font-family: inherit;
@@ -721,77 +791,67 @@ function createNewChat() {
   resize: none;
   outline: none;
   overflow-y: auto;
-  transition: border-color 0.15s;
 }
 
-.chat-compose__row textarea:focus {
-  border-color: var(--accent);
-}
-
-.chat-compose__row textarea::placeholder {
+.chat-compose__wrapper textarea::placeholder {
   color: var(--text-muted);
 }
 
-.chat-compose__row textarea:disabled {
+.chat-compose__wrapper textarea:disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
 
-.chat-compose__actions {
-  flex-shrink: 0;
-  display: flex;
-  align-items: stretch;
-  gap: 8px;
-}
-
-.compose-btn {
-  padding: 0 16px;
-  height: 40px;
-  font-size: 13px;
-  font-family: inherit;
+.compose-circle-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
   border: none;
-  border-radius: 8px;
+  display: grid;
+  place-items: center;
   cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-  transition: all 0.12s;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s, transform 0.1s;
+  font-family: inherit;
 }
 
-.compose-btn--send {
+.compose-circle-btn.send {
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+}
+
+.compose-circle-btn.send.active {
   background: var(--accent);
   color: #fff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
 }
 
-.compose-btn--send:hover:not(:disabled) {
-  background: var(--accent-hover);
+.compose-circle-btn.send:hover:not(:disabled) {
+  background: var(--accent);
+  color: #fff;
+  transform: scale(1.04);
 }
 
-.compose-btn--send:disabled {
-  opacity: 0.35;
+.compose-circle-btn.send:disabled {
   cursor: not-allowed;
 }
 
-.compose-btn--stop {
+.compose-circle-btn.stop {
   background: var(--bg-tertiary);
   color: var(--danger);
-  border: 1px solid var(--border);
+  font-size: 14px;
 }
 
-.compose-btn--stop:hover {
-  border-color: var(--danger);
+.compose-circle-btn.stop:hover {
+  background: rgba(239, 68, 68, 0.1);
 }
 
-.btn-kbd {
-  font-size: 10px;
-  opacity: 0.6;
-  margin-left: 2px;
-  padding: 1px 4px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 3px;
-  font-family: inherit;
-  background: transparent;
-  color: inherit;
+.chat-compose__hint {
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 8px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
 }
 </style>

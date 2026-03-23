@@ -1,5 +1,14 @@
 <template>
-  <div class="app-layout">
+  <!-- Gateway loading screen — blocks UI until WS is connected -->
+  <GatewayLoading
+    v-if="!gatewayReady"
+    :status="gateway.status"
+    :connected="chatStore.wsConnected"
+    @retry="handleRetry"
+  />
+
+  <!-- Main app (shown after first successful WS connection) -->
+  <div v-else class="app-layout">
     <Sidebar />
     <main class="main-content">
       <router-view />
@@ -57,6 +66,7 @@
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { ElMessage } from "element-plus";
 import Sidebar from "@/components/Sidebar.vue";
+import GatewayLoading from "@/components/GatewayLoading.vue";
 import { useGatewayStore } from "@/stores/gateway";
 import { useChatStore } from "@/stores/chat";
 import { useSessionStore } from "@/stores/sessions";
@@ -66,6 +76,22 @@ const gateway = useGatewayStore();
 const chatStore = useChatStore();
 const sessionStore = useSessionStore();
 const taskStore = useTaskStore();
+
+// ── Gateway loading gate ──
+// Once the first WS connection succeeds and the progress bar finishes,
+// the loading screen hides.  It reappears on explicit gateway restart
+// (e.g. from the Plugins page) via gateway.resetReady().
+const gatewayReady = computed(() => gateway.ready);
+
+// Delay hiding the loading screen so the progress bar can animate to 100%
+function markConnected() {
+  if (gateway.ready) return;
+  setTimeout(() => { gateway.markReady(); }, 600);
+}
+
+function handleRetry() {
+  window.openclaw.gateway.restart();
+}
 
 // ── Integrity check state ──
 const integrityDialogVisible = ref(false);
@@ -117,6 +143,7 @@ let unsubWsConnected: (() => void) | null = null;
 let unsubWsDisconnected: (() => void) | null = null;
 let unsubChatEvent: (() => void) | null = null;
 let unsubIntegrityAlert: (() => void) | null = null;
+let historyPollTimer: number | null = null;
 
 onMounted(async () => {
   // ── Integrity check (runs before anything else) ──
@@ -139,6 +166,9 @@ onMounted(async () => {
   // Gateway process status
   unsubStatus = window.openclaw.gateway.onStatus((status) => {
     gateway.status = status;
+    if (status === "running") {
+      window.openclaw.gateway.getPort().then((p) => (gateway.port = p));
+    }
   });
   unsubLog = window.openclaw.gateway.onLog((msg) => {
     gateway.addLog(msg);
@@ -147,6 +177,7 @@ onMounted(async () => {
   // WebSocket connection status
   unsubWsConnected = window.openclaw.gateway.onWsConnected((mainSessionKey) => {
     chatStore.wsConnected = true;
+    markConnected();
     // Apply the canonical session key from gateway hello
     if (mainSessionKey) {
       chatStore.sessionKey = mainSessionKey;
@@ -157,6 +188,8 @@ onMounted(async () => {
     chatStore.loadHistory();
     // Fetch scheduled tasks now that gateway is connected
     taskStore.fetchTasks();
+    // Refresh WeChat login status (important after gateway restart)
+    gateway.refreshWeixinStatus();
   });
   unsubWsDisconnected = window.openclaw.gateway.onWsDisconnected(() => {
     chatStore.wsConnected = false;
@@ -171,8 +204,11 @@ onMounted(async () => {
   window.openclaw.gateway.getStatus().then((s) => (gateway.status = s));
   window.openclaw.gateway.getPort().then((p) => (gateway.port = p));
   window.openclaw.chat.isConnected().then((c) => {
-    chatStore.wsConnected = c;
-    if (c) chatStore.loadHistory();
+    if (c && !chatStore.wsConnected) {
+      chatStore.wsConnected = c;
+      markConnected();
+      chatStore.loadHistory();
+    }
   });
 
   // Apply persisted theme and accent color
@@ -189,6 +225,14 @@ onMounted(async () => {
       if (s.themeMode === "system") applyTheme("system");
     });
   });
+
+  // Poll for new messages every 10s (catches WeChat-originated messages
+  // that don't trigger a desktop chat event)
+  historyPollTimer = window.setInterval(() => {
+    if (chatStore.wsConnected && !chatStore.streaming && !chatStore.sending) {
+      chatStore.loadHistory();
+    }
+  }, 5000);
 });
 
 onUnmounted(() => {
@@ -198,6 +242,7 @@ onUnmounted(() => {
   unsubWsDisconnected?.();
   unsubChatEvent?.();
   unsubIntegrityAlert?.();
+  if (historyPollTimer) window.clearInterval(historyPollTimer);
 });
 </script>
 

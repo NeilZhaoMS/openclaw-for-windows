@@ -4,6 +4,7 @@
 
 # Secrets / environment
 .env
+# Legacy test file
 litellm_auth_and_url.txt
 
 # Runtime config (may contain user secrets)
@@ -57,6 +58,14 @@ desktop/resources/
 
 # Claude
 .claude/
+
+# Permissions Manager (Electron + Vue)
+permissions-manager/node_modules/
+permissions-manager/renderer/node_modules/
+permissions-manager/dist/
+permissions-manager/renderer/dist/
+permissions-manager/release*/
+permissions-manager/assets/*.png
 
 # Debug logs
 *-debug.log

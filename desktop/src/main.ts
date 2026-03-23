@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, shell, dialog } from "electron";
 import * as path from "path";
 import * as fs from "fs";
 import * as http from "http";
@@ -64,7 +64,14 @@ let gwClient: GatewayClient | null = null;
 let gatewayPort = 0;
 let gatewayToken = "";
 let gatewayStatus = "stopped";
+let weixinLoginProcess: ChildProcess | null = null;
 let pendingIntegrityResult: IntegrityResult | null = null;
+let healthCheckInterval: ReturnType<typeof setInterval> | null = null;
+let gatewayRestarting = false;
+/** True when we spawned the gateway ourselves (vs. connecting to an existing one). */
+let gatewaySpawnedByUs = false;
+/** Tracks whether the post-spawn channel kick has already fired. */
+let postSpawnRestartDone = false;
 
 // ---------------------------------------------------------------------------
 // Skill file watcher — detects mid-session tampering
@@ -132,10 +139,42 @@ function isConfigured(): boolean {
   return !!(config?.gateway);
 }
 
+/**
+ * Ensure any enabled plugin in plugins.entries is also listed in plugins.allow.
+ * This makes the gateway load plugins synchronously at startup instead of
+ * async auto-discovery, preventing the race where channels miss the initial sweep.
+ */
+function ensurePluginsAllow(): void {
+  try {
+    const config = readConfig();
+    if (!config?.plugins?.entries) return;
+    const entries = config.plugins.entries as Record<string, { enabled?: boolean }>;
+    const enabledIds = Object.keys(entries).filter((id) => entries[id].enabled);
+    if (enabledIds.length === 0) return;
+
+    if (!config.plugins.allow) config.plugins.allow = [];
+    let changed = false;
+    for (const id of enabledIds) {
+      if (!config.plugins.allow.includes(id)) {
+        config.plugins.allow.push(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2), "utf-8");
+      console.log(`[config] Updated plugins.allow: ${config.plugins.allow.join(", ")}`);
+    }
+  } catch (err) {
+    console.error("[config] Failed to update plugins.allow:", err);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Renderer URL (Vite dev server vs built files)
 // ---------------------------------------------------------------------------
-const isDev = !app.isPackaged;
+// Detect dev mode: if renderer/dist exists alongside us, use it; otherwise Vite dev server.
+const builtRendererExists = fs.existsSync(path.join(__dirname, "../renderer/dist/index.html"));
+const isDev = !builtRendererExists;
 const VITE_DEV_URL = "http://localhost:5173";
 
 function getRendererURL(): string {
@@ -186,6 +225,20 @@ function createMainWindow(): BrowserWindow {
     }
   });
 
+  // Open external links in the default browser instead of navigating the app
+  win.webContents.on("will-navigate", (event, url) => {
+    // Allow navigation to our own renderer pages (dev server or file://)
+    if (url.startsWith("file://") || url.startsWith("http://localhost")) return;
+    event.preventDefault();
+    shell.openExternal(url);
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
   return win;
 }
 
@@ -212,10 +265,15 @@ function resolveNodePath(): string {
     const bundled = path.join(process.resourcesPath, "node.exe");
     if (fs.existsSync(bundled)) return bundled;
   }
-  const ocNode = process.env.USERPROFILE
-    ? path.join(process.env.USERPROFILE, ".openclaw-node", "node.exe")
-    : "";
-  if (ocNode && fs.existsSync(ocNode)) return ocNode;
+  const candidates = [
+    process.env.USERPROFILE
+      ? path.join(process.env.USERPROFILE, ".openclaw-node", "node.exe")
+      : "",
+    "C:\\Program Files\\nodejs\\node.exe",
+  ];
+  for (const p of candidates) {
+    if (p && fs.existsSync(p)) return p;
+  }
   return "node";
 }
 
@@ -225,19 +283,20 @@ function resolveOpenClawEntry(): string {
     const bundled = path.join(process.resourcesPath, "openclaw", "openclaw.mjs");
     if (fs.existsSync(bundled)) return bundled;
   }
+  const home = process.env.USERPROFILE || "";
+  const appData = process.env.APPDATA || "";
   const candidates = [
-    process.env.USERPROFILE
-      ? path.join(process.env.USERPROFILE, ".openclaw-node", "node_modules", "openclaw", "openclaw.mjs")
-      : "",
-    process.env.USERPROFILE
-      ? path.join(process.env.USERPROFILE, ".openclaw-node", "node_modules", "openclaw", "dist", "index.js")
-      : "",
-    process.env.APPDATA
-      ? path.join(process.env.APPDATA, "npm", "node_modules", "openclaw", "openclaw.mjs")
-      : "",
-    process.env.APPDATA
-      ? path.join(process.env.APPDATA, "npm", "node_modules", "openclaw", "dist", "index.js")
-      : "",
+    // npm prefix = ~/.openclaw-node (classic layout)
+    home ? path.join(home, ".openclaw-node", "node_modules", "openclaw", "openclaw.mjs") : "",
+    // npm prefix = ~/.openclaw-node (npm v10+ lib/ layout)
+    home ? path.join(home, ".openclaw-node", "lib", "node_modules", "openclaw", "openclaw.mjs") : "",
+    // fallback: dist/index.js (classic)
+    home ? path.join(home, ".openclaw-node", "node_modules", "openclaw", "dist", "index.js") : "",
+    // fallback: dist/index.js (lib/ layout)
+    home ? path.join(home, ".openclaw-node", "lib", "node_modules", "openclaw", "dist", "index.js") : "",
+    // npm global default location
+    appData ? path.join(appData, "npm", "node_modules", "openclaw", "openclaw.mjs") : "",
+    appData ? path.join(appData, "npm", "node_modules", "openclaw", "dist", "index.js") : "",
   ];
   for (const p of candidates) {
     if (p && fs.existsSync(p)) return p;
@@ -256,79 +315,276 @@ async function waitForGatewayReady(port: number, timeoutMs = 30000): Promise<boo
   return false;
 }
 
-/** Stop the gateway CMD process */
+/** Kill the gateway by finding the process listening on gatewayPort */
 function stopGatewayProcess(): void {
-  if (gatewayProcess && gatewayProcess.pid) {
-    try {
-      spawn("taskkill", ["/pid", String(gatewayProcess.pid), "/T", "/F"], {
-        windowsHide: true,
-      });
-    } catch {}
-    gatewayProcess = null;
+  gatewayProcess = null;
+  if (!gatewayPort) return;
+  try {
+    // Find PID listening on the gateway port and kill it
+    const result = require("child_process").execSync(
+      `netstat -ano | findstr "LISTENING" | findstr ":${gatewayPort} "`,
+      { windowsHide: true, encoding: "utf-8", timeout: 5000 }
+    );
+    const pids = new Set<string>();
+    for (const line of result.split("\n")) {
+      const m = line.trim().match(/(\d+)\s*$/);
+      if (m) pids.add(m[1]);
+    }
+    for (const pid of pids) {
+      if (pid === "0") continue;
+      console.log(`[gateway] killing process ${pid} on port ${gatewayPort}`);
+      try {
+        require("child_process").execSync(
+          `taskkill /pid ${pid} /T /F`,
+          { windowsHide: true, timeout: 10000, stdio: "ignore" }
+        );
+      } catch {}
+    }
+  } catch {
+    // netstat may return empty if nothing is listening — that's fine
   }
 }
 
+/**
+ * Send SIGUSR1 to the gateway process to trigger an in-process restart.
+ * This preserves plugin registrations so channels (like weixin) start correctly.
+ * Returns true if the signal was sent successfully.
+ */
+function signalGatewayRestart(): boolean {
+  if (!gatewayProcess?.pid) {
+    // No child process ref — try to find the gateway PID from the port
+    try {
+      const result = require("child_process").execSync(
+        `netstat -ano | findstr "LISTENING" | findstr ":${gatewayPort} "`,
+        { windowsHide: true, encoding: "utf-8", timeout: 5000 }
+      );
+      for (const line of result.split("\n")) {
+        const m = line.trim().match(/(\d+)\s*$/);
+        if (m && m[1] !== "0") {
+          const pid = parseInt(m[1], 10);
+          console.log(`[gateway] sending SIGUSR1 to PID ${pid} (found via port ${gatewayPort})`);
+          process.kill(pid, "SIGUSR1");
+          mainWindow?.webContents.send("gateway:log", "[restart] 已发送 SIGUSR1 信号 (in-process restart)");
+          return true;
+        }
+      }
+    } catch {}
+    console.log("[gateway] no gateway process found for SIGUSR1");
+    return false;
+  }
+  try {
+    console.log(`[gateway] sending SIGUSR1 to gateway PID ${gatewayProcess.pid}`);
+    process.kill(gatewayProcess.pid, "SIGUSR1");
+    mainWindow?.webContents.send("gateway:log", "[restart] 已发送 SIGUSR1 信号 (in-process restart)");
+    return true;
+  } catch (err: any) {
+    console.error(`[gateway] SIGUSR1 failed: ${err.message}`);
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Health monitor — auto-restart gateway if it goes down
+// ---------------------------------------------------------------------------
+function startHealthMonitor(): void {
+  if (healthCheckInterval) clearInterval(healthCheckInterval);
+  healthCheckInterval = setInterval(async () => {
+    // Skip during startup / intentional restart
+    if (gatewayStatus === "stopped" || gatewayStatus === "starting" || gatewayRestarting) return;
+    if (!gatewayPort) return;
+
+    const alive = await checkExistingGateway(gatewayPort);
+    // Only auto-restart if gateway was confirmed running then went down.
+    // Don't restart on "timeout" — the WS client is already retrying.
+    if (!alive && gatewayStatus === "running") {
+      console.log("[health-monitor] Gateway went down — auto-restarting...");
+      gatewayRestarting = true;
+      try {
+        await startGateway();
+      } finally {
+        gatewayRestarting = false;
+      }
+    }
+  }, 10_000); // check every 10 seconds
+}
+
+/** Check gateway health & reconnect if needed (called on window-show / focus) */
+async function ensureGatewayConnected(): Promise<void> {
+  if (gatewayRestarting || gatewayStatus === "starting") return;
+  if (!gatewayPort) return;
+
+  const alive = await checkExistingGateway(gatewayPort);
+  if (alive) {
+    // Gateway is up — if WS is not connected, reconnect
+    if (!gwClient?.connected) {
+      if (gatewayStatus !== "running") {
+        gatewayStatus = "running";
+        mainWindow?.webContents.send("gateway:status", "running");
+      }
+      connectGatewayWs();
+    }
+  } else {
+    // Gateway is down — restart it
+    console.log("[ensure-gateway] Gateway not reachable — restarting...");
+    gatewayRestarting = true;
+    try {
+      await startGateway();
+    } finally {
+      gatewayRestarting = false;
+    }
+  }
+}
+
+let gatewayStartInProgress = false;
+
 async function startGateway(): Promise<void> {
+  // Prevent concurrent calls — only one startGateway at a time
+  if (gatewayStartInProgress) {
+    console.log("[gateway] startGateway() already in progress, skipping");
+    return;
+  }
+  gatewayStartInProgress = true;
+  try {
+    await startGatewayInner();
+  } finally {
+    gatewayStartInProgress = false;
+  }
+}
+
+async function startGatewayInner(): Promise<void> {
   // Read config to get token and configured port
   const config = readConfig();
   gatewayToken = config?.gateway?.auth?.token || "";
   const configuredPort = config?.gateway?.port || 18789;
+  gatewayPort = configuredPort;
 
-  // Check if a gateway is already running (e.g. started by deployer)
-  // Retry a few times since gateway may still be starting up
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const existing = await checkExistingGateway(configuredPort);
-    if (existing) {
-      gatewayPort = configuredPort;
-      gatewayStatus = "running";
-      mainWindow?.webContents.send("gateway:status", "running");
-      console.log(`Connected to existing gateway on port ${configuredPort}`);
-      connectGatewayWs();
-      return;
-    }
-    if (attempt < 4) {
-      await new Promise((r) => setTimeout(r, 3000));
-    }
+  // Ensure plugins.allow includes enabled plugins so they load synchronously
+  // (avoids the race where auto-discovered plugins miss the channel-start sweep)
+  ensurePluginsAllow();
+
+  // If gateway is already healthy, just connect WS and return — no new terminal
+  const alreadyRunning = await checkExistingGateway(configuredPort);
+  if (alreadyRunning) {
+    console.log(`[gateway] Already healthy on port ${configuredPort} — skipping spawn`);
+    gatewaySpawnedByUs = false;
+    gatewayStatus = "running";
+    mainWindow?.webContents.send("gateway:status", "running");
+    connectGatewayWs();
+    startHealthMonitor();
+    return;
   }
 
-  // No existing gateway — launch in a visible CMD window
-  gatewayPort = configuredPort;
   const stateDir = getOpenClawStateDir();
   const nodePath = resolveNodePath();
   const entryPath = resolveOpenClawEntry();
 
+  // Kill any old gateway on this port
+  stopGatewayProcess();
+  await new Promise((r) => setTimeout(r, 1000));
+
+  // Clean stale gateway lock files (survive force-kill / uninstall-reinstall)
+  try {
+    const lockDir = path.join(process.env.LOCALAPPDATA || "", "Temp", "openclaw");
+    if (fs.existsSync(lockDir)) {
+      for (const f of fs.readdirSync(lockDir)) {
+        if (f.startsWith("gateway.") && f.endsWith(".lock")) {
+          fs.unlinkSync(path.join(lockDir, f));
+          console.log(`Removed stale lock: ${f}`);
+        }
+      }
+    }
+  } catch {}
+
+
   if (!fs.existsSync(nodePath)) {
-    console.error(`node.exe not found at ${nodePath}`);
+    const msg = `[error] node.exe not found at ${nodePath}`;
+    console.error(msg);
+    mainWindow?.webContents.send("gateway:log", msg);
+    mainWindow?.webContents.send("gateway:log", "[hint] 请确认安装程序已完成，或手动检查 .openclaw-node 目录");
     gatewayStatus = "failed";
     mainWindow?.webContents.send("gateway:status", "failed");
     return;
   }
   if (!fs.existsSync(entryPath)) {
-    console.error(`openclaw entry not found at ${entryPath}`);
+    const msg = `[error] openclaw entry not found at ${entryPath}`;
+    console.error(msg);
+    mainWindow?.webContents.send("gateway:log", msg);
+    mainWindow?.webContents.send("gateway:log", "[hint] 请确认 openclaw 已正确安装到 .openclaw-node");
     gatewayStatus = "failed";
     mainWindow?.webContents.send("gateway:status", "failed");
     return;
   }
 
-  const cmdLine = `"${nodePath}" "${entryPath}" gateway run --port ${configuredPort} --bind loopback --force --allow-unconfigured`;
-  console.log(`Launching gateway CMD: ${cmdLine}`);
+  console.log(`Launching gateway: stateDir=${stateDir} token=${gatewayToken ? gatewayToken.slice(0, 8) + "..." : "(empty)"}`);
+  console.log(`Launching gateway: node=${nodePath} entry=${entryPath} port=${configuredPort}`);
 
-  gatewayProcess = spawn("cmd.exe", ["/K", `title OpenClaw Gateway && ${cmdLine}`], {
+  // Ensure compile cache directory exists for Node 22+ V8 bytecode caching
+  const compileCacheDir = path.join(stateDir, "compile-cache");
+  if (!fs.existsSync(compileCacheDir)) {
+    fs.mkdirSync(compileCacheDir, { recursive: true });
+  }
+
+  // Spawn gateway as a hidden background process — logs are forwarded
+  // to the renderer via the gateway:log IPC channel (visible in Settings).
+  const gwArgs = [
+    entryPath,
+    "gateway", "run",
+    "--port", String(configuredPort),
+    "--bind", "loopback",
+    "--force",
+    "--allow-unconfigured",
+  ];
+
+  const gwEnv = {
+    ...process.env,
+    OPENCLAW_STATE_DIR: stateDir,
+    NODE_OPTIONS: "--dns-result-order=ipv4first",
+    NODE_ENV: "production",
+    NODE_COMPILE_CACHE: compileCacheDir,
+  };
+
+  const CREATE_NO_WINDOW = 0x08000000;
+  const child = spawn(nodePath, gwArgs, {
     cwd: path.dirname(entryPath),
-    env: {
-      ...process.env,
-      OPENCLAW_STATE_DIR: stateDir,
-      NODE_ENV: "production",
-    },
-    detached: true,
-    stdio: "ignore",
+    env: gwEnv,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    ...(process.platform === "win32" ? { creationFlags: CREATE_NO_WINDOW } : {}),
   });
 
-  gatewayProcess.on("error", (err) => {
-    console.error("Gateway CMD spawn error:", err);
+  gatewayProcess = child;
+  gatewaySpawnedByUs = true;
+  postSpawnRestartDone = false;
+
+  // Forward stdout/stderr to the renderer's gateway log viewer
+  child.stdout?.on("data", (data: Buffer) => {
+    const msg = data.toString().trim();
+    if (msg) {
+      console.log(`[gateway] ${msg}`);
+      mainWindow?.webContents.send("gateway:log", msg);
+    }
+  });
+  child.stderr?.on("data", (data: Buffer) => {
+    const msg = data.toString().trim();
+    if (msg) {
+      console.log(`[gateway:err] ${msg}`);
+      mainWindow?.webContents.send("gateway:log", msg);
+    }
+  });
+
+  child.on("error", (err) => {
+    console.error("Gateway spawn error:", err);
+    mainWindow?.webContents.send("gateway:log", `[error] Gateway spawn failed: ${err.message}`);
+    mainWindow?.webContents.send("gateway:log", `[info] node=${nodePath} entry=${entryPath}`);
     gatewayProcess = null;
     gatewayStatus = "failed";
     mainWindow?.webContents.send("gateway:status", "failed");
+  });
+
+  child.on("exit", (code, signal) => {
+    console.log(`[gateway] exited: code=${code} signal=${signal}`);
+    mainWindow?.webContents.send("gateway:log", `Gateway exited: code=${code} signal=${signal}`);
+    gatewayProcess = null;
   });
 
   // Wait for gateway to become ready
@@ -339,12 +595,21 @@ async function startGateway(): Promise<void> {
   if (ready) {
     gatewayStatus = "running";
     mainWindow?.webContents.send("gateway:status", "running");
-    connectGatewayWs();
   } else {
+    mainWindow?.webContents.send("gateway:log", `[warn] Gateway health check timed out on port ${configuredPort}`);
+    mainWindow?.webContents.send("gateway:log", `[info] node=${nodePath} entry=${entryPath} stateDir=${stateDir}`);
     gatewayStatus = "timeout";
     mainWindow?.webContents.send("gateway:status", "timeout");
   }
+  // Always connect WS — even on timeout the gateway may start shortly after,
+  // and GatewayClient has built-in reconnect with exponential backoff.
+  connectGatewayWs();
+
+  // Start health monitoring to auto-restart if the gateway goes down
+  startHealthMonitor();
 }
+
+// (end of startGatewayInner)
 
 // ---------------------------------------------------------------------------
 // WebSocket gateway client — mirrors the webchat protocol
@@ -363,6 +628,8 @@ function extractText(message: unknown): string | null {
   return null;
 }
 
+let wsAuthRestartInProgress = false;
+
 function connectGatewayWs(): void {
   gwClient?.stop();
 
@@ -371,15 +638,57 @@ function connectGatewayWs(): void {
     token: gatewayToken,
     onConnected: (hello) => {
       console.log("[gateway-ws] connected");
+      wsAuthRestartInProgress = false;
+      // Sync the status indicator — fixes "timeout" showing while WS is actually connected
+      if (gatewayStatus !== "running") {
+        gatewayStatus = "running";
+        mainWindow?.webContents.send("gateway:status", "running");
+      }
       // Extract the canonical session key from hello → snapshot → sessionDefaults
       const snapshot = hello?.snapshot as Record<string, unknown> | undefined;
       const sessionDefaults = snapshot?.sessionDefaults as Record<string, unknown> | undefined;
       const mainSessionKey = sessionDefaults?.mainSessionKey as string | undefined;
       mainWindow?.webContents.send("gateway:ws-connected", mainSessionKey || null);
+
+      // After a fresh spawn, auto-discovered plugins (like weixin) may miss
+      // the initial channel-start sweep. Send a chat message to openclaw
+      // asking it to restart the gateway (triggers in-process restart).
+      if (gatewaySpawnedByUs && !postSpawnRestartDone) {
+        postSpawnRestartDone = true;
+        setTimeout(async () => {
+          console.log("[gateway-ws] post-spawn: asking openclaw to restart gateway");
+          mainWindow?.webContents.send("gateway:log", "[startup] 正在请求 openclaw 重启网关以激活插件通道…");
+          try {
+            await gwClient?.sendChat(mainSessionKey || "main", "/gateway restart");
+          } catch (err: any) {
+            console.error("[gateway-ws] post-spawn restart chat failed:", err.message);
+          }
+        }, 5000);
+      }
     },
     onDisconnected: (reason) => {
       console.log(`[gateway-ws] disconnected: ${reason}`);
       mainWindow?.webContents.send("gateway:ws-disconnected", reason);
+    },
+    onAuthError: (message) => {
+      // A stale gateway (from a previous install / scheduled task) is running
+      // with a different token. Kill it and restart with our token.
+      console.log(`[gateway-ws] auth error: ${message} — killing stale gateway`);
+      mainWindow?.webContents.send("gateway:log", `[warn] 网关认证失败 (token 不匹配)，正在重启…`);
+      if (!wsAuthRestartInProgress) {
+        wsAuthRestartInProgress = true;
+        stopGatewayProcess();
+        setTimeout(async () => {
+          try {
+            await startGateway();
+          } catch (err: any) {
+            console.error("[gateway-ws] restart after auth error failed:", err);
+            mainWindow?.webContents.send("gateway:log", `[error] 网关重启失败: ${err?.message || err}`);
+          } finally {
+            wsAuthRestartInProgress = false;
+          }
+        }, 1500);
+      }
     },
     onEvent: (evt) => {
       if (evt.event === "chat") {
@@ -402,9 +711,39 @@ function registerIpcHandlers(): void {
   ipcMain.handle("gateway:get-token", () => gatewayToken);
   ipcMain.handle("gateway:get-status", () => gatewayStatus);
   ipcMain.handle("gateway:restart", async () => {
+    mainWindow?.webContents.send("gateway:log", "[restart] 正在重启网关…");
+
+    // 1. Try asking openclaw to restart via chat message (in-process restart)
+    if (gwClient?.connected) {
+      try {
+        mainWindow?.webContents.send("gateway:log", "[restart] 发送重启指令…");
+        await gwClient.sendChat("main", "/gateway restart");
+        mainWindow?.webContents.send("gateway:log", "[restart] 已发送重启指令，等待网关重启…");
+        return;
+      } catch (err: any) {
+        mainWindow?.webContents.send("gateway:log", `[restart] 指令发送失败 (${err.message})，回退到硬重启…`);
+      }
+    }
+
+    // 2. Fallback: hard kill + cold restart
+    gwClient?.stop();
     stopGatewayProcess();
-    await new Promise((r) => setTimeout(r, 1000));
-    await startGateway();
+    // Wait until the port is actually free (old process may take a moment to die)
+    const portFreeDeadline = Date.now() + 8000;
+    while (Date.now() < portFreeDeadline) {
+      const still = await checkExistingGateway(gatewayPort);
+      if (!still) break;
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    try {
+      await startGateway();
+    } catch (err: any) {
+      const msg = `[error] Gateway restart failed: ${err?.message || err}`;
+      console.error(msg);
+      mainWindow?.webContents.send("gateway:log", msg);
+      gatewayStatus = "failed";
+      mainWindow?.webContents.send("gateway:status", "failed");
+    }
   });
 
   // --- Config ---
@@ -420,21 +759,24 @@ function registerIpcHandlers(): void {
   // --- Skills ---
   ipcMain.handle("skills:list", () => {
     const homeDir = app.getPath("home");
-    const builtinDir = path.join(homeDir, ".openclaw-node", "node_modules", "openclaw", "skills");
+    // Check both classic and lib/ npm global layouts for builtin skills
+    const classicDir = path.join(homeDir, ".openclaw-node", "node_modules", "openclaw", "skills");
+    const libDir = path.join(homeDir, ".openclaw-node", "lib", "node_modules", "openclaw", "skills");
+    const builtinDir = fs.existsSync(classicDir) ? classicDir : libDir;
     const customDir = path.join(homeDir, ".agents", "skills");
     const managedDir = path.join(homeDir, ".openclaw", "skills");
 
     // Load certification catalog (builtin)
-    let catalog: Record<string, { description: string; certified: boolean }> = {};
+    let catalog: Record<string, { description: string; platform: string[] }> = {};
     try {
       const catalogPath = path.join(getOpenClawStateDir(), "skill_catalog.json");
       if (fs.existsSync(catalogPath)) {
         catalog = JSON.parse(fs.readFileSync(catalogPath, "utf-8"));
       }
-    } catch { /* catalog unavailable — all skills show as uncertified */ }
+    } catch { /* catalog unavailable — all skills show as non-windows */ }
 
     // Load managed skill catalog
-    let managedCatalog: Record<string, { description: string; certified: boolean }> = {};
+    let managedCatalog: Record<string, { description: string; platform: string[] }> = {};
     try {
       const managedCatalogPath = path.join(getOpenClawStateDir(), "managed_skill_catalog.json");
       if (fs.existsSync(managedCatalogPath)) {
@@ -463,23 +805,23 @@ function registerIpcHandlers(): void {
           if (descMatch) description = descMatch[1].replace(/^["']|["']$/g, "").trim();
         }
 
-        let certified = false;
+        let windowsAdapted = false;
         let enabled = true;
 
         if (source === "managed") {
-          certified = managedCatalog[entry.name]?.certified ?? false;
-          enabled = entries[entry.name]?.enabled ?? certified;
+          windowsAdapted = managedCatalog[entry.name]?.platform?.includes("windows") ?? false;
+          enabled = entries[entry.name]?.enabled ?? windowsAdapted;
           if (!description && managedCatalog[entry.name]?.description) {
             description = managedCatalog[entry.name].description;
           }
         } else {
-          certified = catalog[entry.name]?.certified ?? false;
+          windowsAdapted = catalog[entry.name]?.platform?.includes("windows") ?? false;
           if (source === "builtin" && allowBundled && allowBundled.length > 0) {
             enabled = allowBundled.includes(entry.name);
           }
         }
 
-        results.push({ id: entry.name, name, description, source, certified, enabled, installed: true });
+        results.push({ id: entry.name, name, description, source, platform: catalog[entry.name]?.platform ?? managedCatalog[entry.name]?.platform ?? [], enabled, installed: true });
       }
       return results;
     }
@@ -492,10 +834,10 @@ function registerIpcHandlers(): void {
     const onDiskIds = new Set(managedOnDisk.map(s => s.id));
     for (const [id, info] of Object.entries(managedCatalog)) {
       if (!onDiskIds.has(id)) {
-        const enabled = entries[id]?.enabled ?? info.certified;
+        const enabled = entries[id]?.enabled ?? info.platform?.includes("windows") ?? false;
         managedOnDisk.push({
           id, name: id, description: info.description,
-          source: "managed" as const, certified: info.certified, enabled,
+          source: "managed" as const, platform: info.platform ?? [], enabled,
           installed: false,
         });
       }
@@ -588,6 +930,152 @@ function registerIpcHandlers(): void {
     }
   });
 
+  // --- WeChat Plugin ---
+  function resolveOpenClawPaths(): { nodePath: string; entryPath: string } {
+    let nodePath = "node";
+    if (app.isPackaged) {
+      const bundled = path.join(process.resourcesPath, "node.exe");
+      if (fs.existsSync(bundled)) nodePath = bundled;
+    }
+    if (nodePath === "node") {
+      const ocNode = process.env.USERPROFILE
+        ? path.join(process.env.USERPROFILE, ".openclaw-node", "node.exe")
+        : "";
+      if (ocNode && fs.existsSync(ocNode)) nodePath = ocNode;
+    }
+    let entryPath = "";
+    if (app.isPackaged) {
+      const bundled = path.join(process.resourcesPath, "openclaw", "openclaw.mjs");
+      if (fs.existsSync(bundled)) entryPath = bundled;
+    }
+    if (!entryPath) {
+      const home = process.env.USERPROFILE || "";
+      const appData = process.env.APPDATA || "";
+      const candidates = [
+        home ? path.join(home, ".openclaw-node", "node_modules", "openclaw", "openclaw.mjs") : "",
+        home ? path.join(home, ".openclaw-node", "lib", "node_modules", "openclaw", "openclaw.mjs") : "",
+        home ? path.join(home, ".openclaw-node", "node_modules", "openclaw", "dist", "index.js") : "",
+        appData ? path.join(appData, "npm", "node_modules", "openclaw", "openclaw.mjs") : "",
+      ];
+      for (const p of candidates) {
+        if (p && fs.existsSync(p)) { entryPath = p; break; }
+      }
+      if (!entryPath) entryPath = candidates[0];
+    }
+    return { nodePath, entryPath };
+  }
+
+  ipcMain.handle("plugin:weixin:get-status", () => {
+    const config = readConfig();
+    const enabled = !!config?.plugins?.entries?.["openclaw-weixin"]?.enabled;
+    const installed = !!config?.plugins?.installs?.["openclaw-weixin"];
+    // Check if plugin is installed, enabled, AND has saved login accounts
+    let loggedIn = false;
+    if (installed && enabled) {
+      try {
+        const accountsPath = path.join(getOpenClawStateDir(), "openclaw-weixin", "accounts.json");
+        if (fs.existsSync(accountsPath)) {
+          const accounts = JSON.parse(fs.readFileSync(accountsPath, "utf-8"));
+          if (Array.isArray(accounts) && accounts.length > 0) {
+            // Verify at least one account has a token file
+            const accountsDir = path.join(getOpenClawStateDir(), "openclaw-weixin", "accounts");
+            loggedIn = accounts.some((id: string) => {
+              const tokenFile = path.join(accountsDir, `${id}.json`);
+              return fs.existsSync(tokenFile);
+            });
+          }
+        }
+      } catch {}
+    }
+    return { enabled, installed, loggedIn, loginInProgress: !!weixinLoginProcess };
+  });
+
+  ipcMain.handle("plugin:weixin:set-enabled", async (_event, enabled: boolean) => {
+    const config = readConfig() || {};
+    if (!config.plugins) config.plugins = {};
+    if (!config.plugins.entries) config.plugins.entries = {};
+    if (!config.plugins.entries["openclaw-weixin"]) config.plugins.entries["openclaw-weixin"] = {};
+    config.plugins.entries["openclaw-weixin"].enabled = enabled;
+    // Ensure plugins.allow includes openclaw-weixin so the gateway loads it synchronously
+    if (!config.plugins.allow) config.plugins.allow = [];
+    if (enabled && !config.plugins.allow.includes("openclaw-weixin")) {
+      config.plugins.allow.push("openclaw-weixin");
+    }
+    const stateDir = getOpenClawStateDir();
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2), "utf-8");
+    return { ok: true };
+  });
+
+  ipcMain.handle("plugin:weixin:login", async () => {
+    if (weixinLoginProcess) {
+      weixinLoginProcess.kill();
+      weixinLoginProcess = null;
+    }
+    const { nodePath, entryPath } = resolveOpenClawPaths();
+    if (!fs.existsSync(nodePath) || !fs.existsSync(entryPath)) {
+      return { ok: false, error: "OpenClaw CLI not found" };
+    }
+    return new Promise<{ ok: boolean; error?: string }>((resolve) => {
+      const args = [entryPath, "channels", "login", "--channel", "openclaw-weixin"];
+      const spawnOpts: any = {
+        cwd: path.dirname(entryPath),
+        env: { ...process.env, OPENCLAW_STATE_DIR: getOpenClawStateDir() },
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+      };
+      if (process.platform === "win32") {
+        spawnOpts.creationFlags = 0x08000000;
+      }
+      const child = spawn(nodePath, args, spawnOpts);
+      weixinLoginProcess = child;
+      let settled = false;
+
+      child.stdout?.on("data", (chunk: Buffer) => {
+        mainWindow?.webContents.send("plugin:weixin:login-output", chunk.toString());
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        mainWindow?.webContents.send("plugin:weixin:login-output", chunk.toString());
+      });
+      child.on("error", (err) => {
+        weixinLoginProcess = null;
+        if (!settled) { settled = true; resolve({ ok: false, error: err.message }); }
+      });
+      child.on("close", (code) => {
+        weixinLoginProcess = null;
+        mainWindow?.webContents.send("plugin:weixin:login-done", { code });
+        if (!settled) { settled = true; resolve({ ok: code === 0, error: code !== 0 ? `Exit code ${code}` : undefined }); }
+        // After successful login, ask openclaw to restart gateway so weixin channel starts
+        if (code === 0) {
+          console.log("[weixin-login] Login succeeded — asking openclaw to restart gateway");
+          mainWindow?.webContents.send("gateway:log", "[weixin] 登录成功，正在重启网关以激活微信通道…");
+          setTimeout(async () => {
+            try {
+              await gwClient?.sendChat("main", "/gateway restart");
+            } catch (err: any) {
+              console.error("[weixin-login] restart chat failed:", err.message);
+            }
+          }, 2000);
+        }
+      });
+      setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          child.kill();
+          weixinLoginProcess = null;
+          resolve({ ok: false, error: "Login timed out" });
+        }
+      }, 180000);
+    });
+  });
+
+  ipcMain.handle("plugin:weixin:cancel-login", () => {
+    if (weixinLoginProcess) {
+      weixinLoginProcess.kill();
+      weixinLoginProcess = null;
+    }
+  });
+
   // --- Model connection test (runs in main process to avoid CORS) ---
   ipcMain.handle("model:test-connection", async (_event, params: {
     baseUrl: string; apiKey: string; apiFormat: string; modelName: string;
@@ -635,103 +1123,69 @@ function registerIpcHandlers(): void {
     }
   });
 
-  // --- Usage (LiteLLM spend) ---
+  // --- Usage (via gateway WebSocket sessions.usage) ---
   ipcMain.handle("usage:get-stats", async () => {
-    const config = readConfig();
-    if (!config) throw new Error("配置文件未找到");
+    if (!gwClient?.connected) throw new Error("Gateway 未连接");
 
-    // Get LiteLLM proxy base URL from config providers
-    const providers = config?.models?.providers || {};
-    const litellm = providers.litellm || (Object.values(providers)[0] as any);
-    if (!litellm?.baseUrl) throw new Error("模型提供商未配置");
-    let baseUrl: string = litellm.baseUrl;
-    if (baseUrl.endsWith("/v1")) baseUrl = baseUrl.slice(0, -3);
-    baseUrl = baseUrl.replace(/\/$/, "");
+    const endDate = new Date().toISOString().split("T")[0];
+    const startDate = new Date(Date.now() - 30 * 86400000).toISOString().split("T")[0];
 
-    // Get API key from .env file in state dir
-    let apiKey = "";
-    const envPath = path.join(getOpenClawStateDir(), ".env");
-    if (fs.existsSync(envPath)) {
-      const envContent = fs.readFileSync(envPath, "utf-8");
-      const match = envContent.match(/LITELLM_API_KEY=(.+)/);
-      if (match) apiKey = match[1].trim();
-    }
-    if (!apiKey) apiKey = process.env.LITELLM_API_KEY || "";
-    if (!apiKey) throw new Error("API Key 未找到");
-
-    // Query /key/info for spend summary
-    const keyInfoRes = await fetch(`${baseUrl}/key/info`, {
-      headers: { "Authorization": `Bearer ${apiKey}` },
+    // Query the gateway's sessions.usage method (same as OpenClaw web dashboard)
+    const result = await gwClient.request<any>("sessions.usage", {
+      startDate,
+      endDate,
+      limit: 1000,
+      includeContextWeight: true,
     });
-    if (!keyInfoRes.ok) {
-      throw new Error(`LiteLLM API 错误: ${keyInfoRes.status} ${keyInfoRes.statusText}`);
+
+    const totals = result?.totals || {};
+    const aggregates = result?.aggregates || {};
+    const daily = aggregates.daily || [];
+    const byModel = aggregates.byModel || [];
+    const messages = aggregates.messages || {};
+
+    // Build model breakdown
+    const modelBreakdown: Record<string, {
+      requests: number; promptTokens: number; completionTokens: number; spend: number;
+    }> = {};
+    const modelSpend: Record<string, number> = {};
+    for (const m of byModel) {
+      const name = m.model || m.provider || "unknown";
+      const mt = m.totals || {};
+      modelBreakdown[name] = {
+        requests: m.count || 0,
+        promptTokens: mt.input || 0,
+        completionTokens: mt.output || 0,
+        spend: mt.totalCost || 0,
+      };
+      modelSpend[name] = mt.totalCost || 0;
     }
-    const keyInfo = (await keyInfoRes.json()) as any;
-    const info = keyInfo.info || keyInfo;
 
-    // Try to get detailed spend logs (last 30 days)
-    let logs: any[] = [];
-    try {
-      const endDate = new Date().toISOString().split("T")[0];
-      const startDate = new Date(Date.now() - 30 * 86400000).toISOString().split("T")[0];
-      const logsRes = await fetch(
-        `${baseUrl}/spend/logs?start_date=${encodeURIComponent(startDate)}&end_date=${encodeURIComponent(endDate)}&api_key=${encodeURIComponent(apiKey)}`,
-        { headers: { "Authorization": `Bearer ${apiKey}` } }
-      );
-      if (logsRes.ok) {
-        const body = await logsRes.json();
-        logs = Array.isArray(body) ? body : [];
-      }
-    } catch {
-      // Detailed logs may not be available
-    }
-
-    // Aggregate from key info
-    const totalSpend = info.spend || 0;
-    const maxBudget = info.max_budget ?? null;
-    const modelSpend: Record<string, number> = info.model_spend || {};
-    const keyName = info.key_name || info.key_alias || "";
-    const budgetDuration = info.budget_duration || null;
-    const budgetResetAt = info.budget_reset_at || null;
-
-    // Aggregate from detailed logs
-    let totalPromptTokens = 0;
-    let totalCompletionTokens = 0;
-    const totalRequests = logs.length;
+    // Build daily spend
     const dailySpend: Record<string, number> = {};
-    const modelBreakdown: Record<string, { requests: number; promptTokens: number; completionTokens: number; spend: number }> = {};
-
-    for (const entry of logs) {
-      totalPromptTokens += entry.prompt_tokens || 0;
-      totalCompletionTokens += entry.completion_tokens || 0;
-      const model = entry.model || "unknown";
-      if (!modelBreakdown[model]) {
-        modelBreakdown[model] = { requests: 0, promptTokens: 0, completionTokens: 0, spend: 0 };
-      }
-      modelBreakdown[model].requests++;
-      modelBreakdown[model].promptTokens += entry.prompt_tokens || 0;
-      modelBreakdown[model].completionTokens += entry.completion_tokens || 0;
-      modelBreakdown[model].spend += entry.spend || 0;
-      const day = (entry.startTime || entry.created_at || "").slice(0, 10);
-      if (day) {
-        dailySpend[day] = (dailySpend[day] || 0) + (entry.spend || 0);
-      }
+    for (const d of daily) {
+      if (d.date) dailySpend[d.date] = d.cost || 0;
     }
 
     return {
-      totalSpend,
-      maxBudget,
+      totalSpend: totals.totalCost || 0,
+      maxBudget: null,
       modelSpend,
-      keyName,
-      budgetDuration,
-      budgetResetAt,
-      totalPromptTokens,
-      totalCompletionTokens,
-      totalTokens: totalPromptTokens + totalCompletionTokens,
-      totalRequests,
+      keyName: "",
+      budgetDuration: null,
+      budgetResetAt: null,
+      totalPromptTokens: totals.input || 0,
+      totalCompletionTokens: totals.output || 0,
+      totalTokens: totals.totalTokens || 0,
+      totalRequests: messages.total || (result?.sessions?.length || 0),
       modelBreakdown,
       dailySpend,
-      hasDetailedLogs: logs.length > 0,
+      hasDetailedLogs: (result?.sessions?.length || 0) > 0,
+      // Extra fields from gateway
+      cacheReadTokens: totals.cacheRead || 0,
+      cacheWriteTokens: totals.cacheWrite || 0,
+      sessionCount: result?.sessions?.length || 0,
+      toolCalls: aggregates.tools?.totalCalls || 0,
     };
   });
 
@@ -754,6 +1208,14 @@ function registerIpcHandlers(): void {
     }
   });
   ipcMain.handle("window:close", () => mainWindow?.close());
+
+  // --- Shell ---
+  ipcMain.handle("shell:open-external", (_event, url: string) => {
+    if (typeof url === "string" && (url.startsWith("https://") || url.startsWith("http://"))) {
+      shell.openExternal(url);
+    }
+  });
+
 }
 
 // ---------------------------------------------------------------------------
@@ -769,6 +1231,10 @@ if (!gotLock) {
       mainWindow.show();
       mainWindow.focus();
     }
+    // Ensure gateway is alive when user re-opens the app
+    ensureGatewayConnected().catch((err) =>
+      console.error("[second-instance] gateway reconnect failed:", err)
+    );
   });
 }
 
@@ -786,6 +1252,10 @@ app.whenReady().then(async () => {
         mainWindow.show();
         mainWindow.focus();
       }
+      // Ensure gateway is alive when user shows window from tray
+      ensureGatewayConnected().catch((err) =>
+        console.error("[tray-show] gateway reconnect failed:", err)
+      );
     },
     onRestartGateway: () => { stopGatewayProcess(); startGateway(); },
   };
@@ -845,6 +1315,7 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   (app as any).isQuitting = true;
+  if (healthCheckInterval) clearInterval(healthCheckInterval);
   gwClient?.stop();
   stopGatewayProcess();
 });
@@ -853,4 +1324,7 @@ app.on("activate", () => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.show();
   }
+  ensureGatewayConnected().catch((err) =>
+    console.error("[activate] gateway reconnect failed:", err)
+  );
 });

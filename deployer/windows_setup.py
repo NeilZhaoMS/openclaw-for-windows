@@ -52,6 +52,11 @@ DEFAULT_DESKTOP_DIR = Path(os.environ.get(
     str(Path.home() / ".microclaw"),
 ))
 
+DEFAULT_PERMISSIONS_DIR = Path(os.environ.get(
+    "MICROCLAW_PERMISSIONS_DIR",
+    str(Path.home() / ".microclaw-permissions"),
+))
+
 # Strict pattern for version strings interpolated into URLs/commands
 _VERSION_RE = re.compile(r'^\d+(\.\d+){0,2}$')
 
@@ -66,10 +71,13 @@ class WindowsSetup:
         self.cfg = config
         self.log = logger
         self.node_version = config.get("node.version", "22")
-        self.node_dir = DEFAULT_NODE_DIR
+        # Re-read env var at construction time (UI may have set it)
+        self.node_dir = Path(os.environ.get("OPENCLAW_NODE_DIR", str(DEFAULT_NODE_DIR)))
         self._node_bin: Path | None = None
         self._git_bin: str | None = None  # path to git bin directory
         self._rollback_actions: list[tuple[str, Callable]] = []
+        self.sandboxie_enabled = False  # Set by installer UI
+        self.weixin_plugin_enabled = True  # Install by default
 
         # Select mirror based on npm.registry config
         registry = config.get("npm.registry", "")
@@ -226,9 +234,30 @@ class WindowsSetup:
             self.log.warn(f"  Could not update system PATH: {e}")
 
     def _remove_from_system_path(self, directory: str):
-        """Remove a directory from system PATH via registry."""
+        """Remove a directory from both system and user PATH via registry.
+
+        For system PATH, tries direct registry access first; if that fails
+        (no admin), elevates via UAC to run a PowerShell snippet.
+        For user PATH, no elevation is needed.
+        """
+        import winreg
+
+        # ── User PATH (no elevation needed) ──
         try:
-            import winreg
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Environment",
+                0, winreg.KEY_READ | winreg.KEY_WRITE,
+            )
+            current, _ = winreg.QueryValueEx(key, "Path")
+            parts = [p for p in current.split(";") if p.strip().lower() != directory.lower()]
+            winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, ";".join(parts))
+            winreg.CloseKey(key)
+        except Exception:
+            pass
+
+        # ── System PATH (requires admin) ──
+        try:
             key = winreg.OpenKey(
                 winreg.HKEY_LOCAL_MACHINE,
                 r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
@@ -238,6 +267,29 @@ class WindowsSetup:
             parts = [p for p in current.split(";") if p.strip().lower() != directory.lower()]
             winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, ";".join(parts))
             winreg.CloseKey(key)
+        except PermissionError:
+            # Elevate via UAC
+            self._remove_from_system_path_elevated(directory)
+        except Exception:
+            pass
+
+    def _remove_from_system_path_elevated(self, directory: str):
+        """Remove a directory from system PATH via an elevated PowerShell script."""
+        # Escape for PowerShell — use single quotes around the directory
+        safe_dir = directory.replace("'", "''")
+        ps_script = (
+            f"$regPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment';"
+            f"$cur = (Get-ItemProperty -Path $regPath -Name Path).Path;"
+            f"$parts = $cur -split ';' | Where-Object {{ $_.Trim().ToLower() -ne '{safe_dir.lower()}' }};"
+            f"Set-ItemProperty -Path $regPath -Name Path -Value ($parts -join ';');"
+        )
+        try:
+            self._run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                 f"-ArgumentList '-NoProfile','-Command','{ps_script}'"],
+                capture_output=True, timeout=30,
+            )
         except Exception:
             pass
 
@@ -282,11 +334,37 @@ class WindowsSetup:
             winreg.CloseKey(key)
             self.log.info(f"  Inserted {directory} before system nodejs in machine PATH")
         except PermissionError:
-            self.log.warn("  No admin rights to update system PATH – user PATH only")
+            # Elevate via UAC to update system PATH
+            self._prepend_before_system_nodejs_elevated(directory)
         except Exception as e:
             self.log.warn(f"  Could not update system PATH: {e}")
 
     # ────────────────────── Node.js ──────────────────────
+
+    def _prepend_before_system_nodejs_elevated(self, directory: str):
+        """Insert directory before nodejs in system PATH via an elevated PowerShell script."""
+        safe_dir = directory.replace("'", "''")
+        ps_script = (
+            f"$regPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment';"
+            f"$cur = (Get-ItemProperty -Path $regPath -Name Path).Path;"
+            f"$parts = $cur -split ';' | Where-Object {{ $_ }};"
+            f"$dirLower = '{safe_dir.lower()}';"
+            f"if ($parts.ToLower() -contains $dirLower) {{ exit 0 }};"
+            f"$idx = -1; for ($i=0; $i -lt $parts.Count; $i++) {{ if ($parts[$i] -match 'nodejs') {{ $idx = $i; break }} }};"
+            f"if ($idx -ge 0) {{ $parts = $parts[0..($idx-1)] + '{safe_dir}' + $parts[$idx..($parts.Count-1)] }}"
+            f"else {{ $parts = @('{safe_dir}') + $parts }};"
+            f"Set-ItemProperty -Path $regPath -Name Path -Value ($parts -join ';');"
+        )
+        try:
+            self._run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                 f"-ArgumentList '-NoProfile','-Command','{ps_script}'"],
+                capture_output=True, timeout=30,
+            )
+            self.log.info(f"  Inserted {directory} before system nodejs in machine PATH (elevated)")
+        except Exception as e:
+            self.log.warn(f"  Could not update system PATH (elevated): {e}")
 
     def _get_arch(self) -> str:
         """Return 'x64', 'x86', or 'arm64' based on platform."""
@@ -453,6 +531,17 @@ class WindowsSetup:
                 def _rollback_node(d=str(self.node_dir)):
                     shutil.rmtree(d, ignore_errors=True)
                 self._register_rollback("删除 Node.js", _rollback_node)
+
+                # Add Windows Defender exclusions for all managed directories —
+                # real-time AV scanning thousands of JS files in node_modules
+                # is the main cause of slow gateway startup on Windows.
+                self._add_defender_exclusions([
+                    self.node_dir,                      # ~/.openclaw-node (node + node_modules)
+                    Path.home() / ".openclaw",          # config, skills, compile-cache
+                    Path.home() / ".openclaw-git",      # PortableGit
+                    Path.home() / ".microclaw",         # Electron desktop client
+                ])
+
                 return True
 
             self.log.error("Node.js installed but verification failed")
@@ -610,10 +699,25 @@ class WindowsSetup:
     # ────────────────────── OpenClaw ──────────────────────
 
     def check_openclaw_windows(self) -> bool:
-        """Check if openclaw is installed on Windows and the binary exists."""
-        # Must have the actual cmd/exe file, not just npm metadata
-        if not self._find_openclaw_cmd():
+        """Check if openclaw is installed **inside our managed node_dir**.
+
+        A system-level openclaw (e.g. via Node v24 in Program Files) does
+        NOT count — the Electron desktop app resolves the entry point from
+        node_dir/node_modules/openclaw/, so the package must live there.
+        """
+        # Primary check: the actual entry file that Electron uses
+        entry = self.node_dir / "node_modules" / "openclaw" / "openclaw.mjs"
+        if not entry.exists():
+            entry = self.node_dir / "node_modules" / "openclaw" / "dist" / "index.js"
+        if not entry.exists():
+            # Also check npm v10+ lib/ layout
+            entry = self.node_dir / "lib" / "node_modules" / "openclaw" / "openclaw.mjs"
+        if not entry.exists():
+            entry = self.node_dir / "lib" / "node_modules" / "openclaw" / "dist" / "index.js"
+        if not entry.exists():
             return False
+
+        # Verify version via npm list (using our managed npm)
         npm = self._get_npm_path()
         if not npm:
             return False
@@ -708,29 +812,183 @@ class WindowsSetup:
             env["NODE_LLAMA_CPP_SKIP_DOWNLOAD"] = "true"
             self.log.info("Set NODE_LLAMA_CPP_SKIP_DOWNLOAD=true")
 
-            r = self._run(
+            # Stream npm output line-by-line so the UI stays responsive
+            proc = subprocess.Popen(
                 [npm, "install", "-g", f"openclaw@{tag}",
-                 "--loglevel", "warn"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
-                timeout=900, env=env,
+                 "--prefix", str(self.node_dir),
+                 "--loglevel", "info", "--no-progress"],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                bufsize=1,
+                env=env, creationflags=_CREATE_NO_WINDOW,
             )
-            if r.returncode == 0:
+            collected = []
+            for line in proc.stdout:
+                stripped = line.rstrip()
+                if stripped:
+                    collected.append(stripped)
+                    # Show fetch/reify lines as concise progress
+                    self.log.info(f"  npm: {stripped}")
+            proc.wait(timeout=900)
+
+            if proc.returncode == 0:
                 self.log.success("OpenClaw installed on Windows")
+                # Verify the entry file actually landed where we expect
+                for _p in [
+                    self.node_dir / "node_modules" / "openclaw" / "openclaw.mjs",
+                    self.node_dir / "lib" / "node_modules" / "openclaw" / "openclaw.mjs",
+                    self.node_dir / "node_modules" / "openclaw" / "dist" / "index.js",
+                    self.node_dir / "lib" / "node_modules" / "openclaw" / "dist" / "index.js",
+                ]:
+                    if _p.exists():
+                        self.log.debug(f"  Entry verified: {_p}")
+                        break
+                else:
+                    self.log.warn(f"  openclaw entry file not found under {self.node_dir} — npm may have used a different prefix")
+                    # Log npm prefix for diagnostics
+                    try:
+                        _r = self._run(
+                            [npm, "config", "get", "prefix"],
+                            capture_output=True, text=True, timeout=10, env=env,
+                        )
+                        self.log.warn(f"  npm prefix = {_r.stdout.strip()}")
+                    except Exception:
+                        pass
                 self._register_rollback_openclaw(npm, env)
                 return True
             # npm warnings (EBADENGINE etc.) may still succeed
-            if "added" in r.stderr.lower() or "openclaw" in r.stdout.lower():
-                self.log.warn(f"npm warnings: {r.stderr.strip()[-300:]}")
+            all_output = "\n".join(collected).lower()
+            if "added" in all_output or "openclaw" in all_output:
+                self.log.warn(f"npm exited with code {proc.returncode} but packages were added")
                 self.log.success("OpenClaw installed on Windows (with warnings)")
                 self._register_rollback_openclaw(npm, env)
                 return True
-            # Log the TAIL of stderr (actual error is at the end, not the beginning)
-            err_out = r.stderr.strip()
-            self.log.error(f"npm install failed (exit {r.returncode}):\n{err_out[-1000:]}")
+            # Log the TAIL of output (actual error is at the end)
+            err_out = "\n".join(collected)
+            self.log.error(f"npm install failed (exit {proc.returncode}):\n{err_out[-1000:]}")
             return False
         except Exception as e:
             self.log.error(f"OpenClaw install failed: {e}")
             return False
+
+    def warmup_compile_cache(self) -> bool:
+        """Warm up Node.js compile cache by briefly starting the gateway.
+
+        Node 22's NODE_COMPILE_CACHE stores V8 compiled bytecode so that
+        subsequent starts skip JS parsing.  We run the gateway for a few
+        seconds during install so the cache is pre-populated and the user's
+        first real launch is fast.
+        """
+        self.log.step("Warming up compile cache for faster startup…")
+
+        node = self.node_dir / "node.exe"
+        entry = self.node_dir / "node_modules" / "openclaw" / "openclaw.mjs"
+        if not entry.exists():
+            entry = self.node_dir / "node_modules" / "openclaw" / "dist" / "index.js"
+        if not entry.exists():
+            entry = self.node_dir / "lib" / "node_modules" / "openclaw" / "openclaw.mjs"
+        if not entry.exists():
+            entry = self.node_dir / "lib" / "node_modules" / "openclaw" / "dist" / "index.js"
+        if not node.exists() or not entry.exists():
+            self.log.info("  Node or openclaw entry not found — skipping warmup")
+            return True
+
+        state_dir = Path.home() / ".openclaw"
+        cache_dir = state_dir / "compile-cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        env = self._get_env()
+        env["NODE_COMPILE_CACHE"] = str(cache_dir)
+        env["NODE_OPTIONS"] = "--dns-result-order=ipv4first"
+        env["NODE_ENV"] = "production"
+        env["OPENCLAW_STATE_DIR"] = str(state_dir)
+
+        try:
+            # Start gateway, let it initialize (populates compile cache), then stop it
+            proc = subprocess.Popen(
+                [str(node), str(entry), "gateway", "run",
+                 "--port", "18789", "--bind", "loopback",
+                 "--force", "--allow-unconfigured"],
+                env=env, cwd=str(entry.parent),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                creationflags=0x08000000,  # CREATE_NO_WINDOW
+            )
+            # Wait enough time for Node to parse and compile all modules
+            time.sleep(8)
+            # Kill the entire process tree (terminate alone may leave child node processes)
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+            # Also kill any node processes still listening on the warmup port
+            try:
+                subprocess.run(
+                    ["cmd", "/c", f"for /f \"tokens=5\" %a in ('netstat -ano ^| findstr LISTENING ^| findstr :18789') do taskkill /PID %a /T /F >nul 2>&1"],
+                    shell=True, timeout=10, creationflags=0x08000000,
+                )
+            except Exception:
+                pass
+
+            cached = sum(1 for _ in cache_dir.glob("**/*") if _.is_file())
+            self.log.success(f"Compile cache warmed up ({cached} files in {cache_dir})")
+            return True
+        except Exception as e:
+            self.log.warn(f"Compile cache warmup failed (non-fatal): {e}")
+            return True  # non-fatal
+
+    def launch_gateway_preview(self) -> bool:
+        """Launch the gateway in a visible PowerShell window for 5 minutes.
+
+        Gives the user immediate visual feedback that the gateway is working
+        after installation, and pre-warms the compile cache more thoroughly.
+        The window auto-closes after 5 minutes.
+        """
+        self.log.step("启动网关预览（5 分钟后自动关闭）…")
+
+        openclaw_cmd = self._find_openclaw_cmd()
+        if not openclaw_cmd:
+            self.log.info("  openclaw 未找到，跳过网关预览")
+            return True
+
+        state_dir = Path.home() / ".openclaw"
+        cache_dir = state_dir / "compile-cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        # Build a PowerShell script that runs the gateway and kills it after 5 min
+        openclaw_path = openclaw_cmd[0].replace("'", "''")
+        ps_lines = [
+            "$host.UI.RawUI.WindowTitle = 'OpenClaw Gateway (5 min preview)'",
+            "Write-Host '=====================================' -ForegroundColor Cyan",
+            "Write-Host '  OpenClaw Gateway - 安装后预览' -ForegroundColor Cyan",
+            "Write-Host '  5 分钟后自动关闭' -ForegroundColor Yellow",
+            "Write-Host '=====================================' -ForegroundColor Cyan",
+            "Write-Host ''",
+            f"$env:OPENCLAW_STATE_DIR = '{str(state_dir).replace(chr(39), chr(39)*2)}'",
+            f"$env:NODE_COMPILE_CACHE = '{str(cache_dir).replace(chr(39), chr(39)*2)}'",
+            "$env:NODE_OPTIONS = '--dns-result-order=ipv4first'",
+            "$env:NODE_ENV = 'production'",
+            f"$proc = Start-Process -FilePath '{openclaw_path}' "
+            f"-ArgumentList 'gateway','run','--port','18789','--bind','loopback','--force','--allow-unconfigured' "
+            f"-PassThru -NoNewWindow",
+            "Start-Sleep -Seconds 300",
+            "if (!$proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }",
+            "Write-Host '' ",
+            "Write-Host '网关预览已结束。' -ForegroundColor Yellow",
+        ]
+        ps_script = "; ".join(ps_lines)
+
+        try:
+            # Launch in a NEW visible PowerShell window (not hidden)
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-Command", ps_script],
+                creationflags=0x00000010,  # CREATE_NEW_CONSOLE
+            )
+            self.log.success("网关预览窗口已启动")
+            return True
+        except Exception as e:
+            self.log.warn(f"网关预览启动失败（非致命）: {e}")
+            return True  # non-fatal
 
     def _register_rollback_openclaw(self, npm: str, env: dict):
         """Register rollback action for OpenClaw npm uninstall."""
@@ -805,10 +1063,10 @@ class WindowsSetup:
     # ────────────────────── Configure + Gateway ──────────────────────
 
     def write_config(self) -> bool:
-        """Write ~/.openclaw/openclaw.json with LiteLLM proxy as custom provider.
+        """Write ~/.openclaw/openclaw.json with custom model provider.
 
         Uses models.providers with openai-completions API type so OpenClaw
-        routes through the LiteLLM proxy instead of direct Anthropic API.
+        routes through the configured endpoint instead of direct Anthropic API.
         Also migrates any legacy config keys.
         """
         self.log.step("Writing OpenClaw configuration…")
@@ -822,7 +1080,7 @@ class WindowsSetup:
 
         # Extract bare model id (strip provider prefix if present)
         bare_model = model_name.split("/")[-1] if "/" in model_name else model_name
-        provider_model = f"litellm/{bare_model}"
+        provider_model = f"custom/{bare_model}"
 
         openclaw_dir = Path.home() / ".openclaw"
         openclaw_dir.mkdir(parents=True, exist_ok=True)
@@ -883,9 +1141,9 @@ class WindowsSetup:
             existing["models"] = {
                 "mode": "merge",
                 "providers": {
-                    "litellm": {
+                    "custom": {
                         "baseUrl": api_url,
-                        "apiKey": "${LITELLM_API_KEY}",
+                        "apiKey": "${OPENCLAW_MODEL_API_KEY}",
                         "api": "openai-completions",
                         "models": [
                             {
@@ -895,6 +1153,9 @@ class WindowsSetup:
                                 "input": ["text", "image"],
                                 "contextWindow": 200000,
                                 "maxTokens": 16384,
+                                "compat": {
+                                    "supportsUsageInStreaming": True,
+                                },
                             }
                         ],
                     }
@@ -965,7 +1226,7 @@ class WindowsSetup:
             self.log.success(f"Config written to {config_path}")
             if api_key and base_url:
                 self.log.info(f"  Model: {provider_model}")
-                self.log.info(f"  Provider: litellm → {api_url}")
+                self.log.info(f"  Provider: custom → {api_url}")
                 self.log.info(f"  API type: openai-completions")
             else:
                 self.log.info("  Model provider not configured — configure later in desktop app")
@@ -1007,7 +1268,7 @@ class WindowsSetup:
         if api_key:
             try:
                 env_path.write_text(
-                    f"LITELLM_API_KEY={api_key}\n",
+                    f"OPENCLAW_MODEL_API_KEY={api_key}\n",
                     encoding="utf-8",
                 )
                 self.log.success(f"Environment written to {env_path}")
@@ -1037,7 +1298,7 @@ class WindowsSetup:
         if getattr(_sys, 'frozen', False) and hasattr(_sys, '_MEIPASS'):
             script = Path(_sys._MEIPASS) / "scripts" / "generate-skill-snapshot.js"
         else:
-            script = Path.cwd() / "scripts" / "generate-skill-snapshot.js"
+            script = Path(__file__).resolve().parent.parent / "scripts" / "generate-skill-snapshot.js"
 
         if not script.exists():
             self.log.warn(f"Snapshot script not found at {script} — skipping")
@@ -1068,7 +1329,7 @@ class WindowsSetup:
         env = self._get_env()
         api_key = self.cfg.get("model.api_key", "")
         if api_key:
-            env["LITELLM_API_KEY"] = api_key
+            env["OPENCLAW_MODEL_API_KEY"] = api_key
 
         # Always elevate — schtasks create requires admin
         # Remove + install are combined into one elevated script to avoid double UAC prompt
@@ -1086,7 +1347,7 @@ class WindowsSetup:
                 "",
             ]
             if api_key:
-                lines.append(f'$env:LITELLM_API_KEY = "{api_key}"')
+                lines.append(f'$env:OPENCLAW_MODEL_API_KEY = "{api_key}"')
             lines += [
                 f'& "{openclaw_path}" daemon install',
                 '',
@@ -1177,7 +1438,7 @@ class WindowsSetup:
         env = self._get_env()
         api_key = self.cfg.get("model.api_key", "")
         if api_key:
-            env["LITELLM_API_KEY"] = api_key
+            env["OPENCLAW_MODEL_API_KEY"] = api_key
 
         port = self.cfg.get("gateway.port", 18789)
 
@@ -1280,7 +1541,7 @@ class WindowsSetup:
     # ────────────────────── Desktop Client ──────────────────────
 
     def _find_local_desktop_zip(self) -> Path | None:
-        """Look for a bundled desktop zip in _MEIPASS, next to exe, or CWD."""
+        """Look for a bundled desktop zip in _MEIPASS, next to exe, or project root."""
         import sys
         candidates = []
         # Bundled inside PyInstaller exe (_MEIPASS)
@@ -1289,9 +1550,10 @@ class WindowsSetup:
         # Next to the exe (distribution scenario)
         if getattr(sys, 'frozen', False):
             candidates.append(Path(sys.executable).parent / "microclaw-portable.zip")
-        # CWD (development scenario)
-        candidates.append(Path.cwd() / "microclaw-portable.zip")
-        candidates.append(Path.cwd() / "dist" / "microclaw-portable.zip")
+        # Project root (development scenario)
+        project_root = Path(__file__).resolve().parent.parent
+        candidates.append(project_root / "microclaw-portable.zip")
+        candidates.append(project_root / "dist" / "microclaw-portable.zip")
         for p in candidates:
             if p.exists():
                 return p
@@ -1412,22 +1674,348 @@ class WindowsSetup:
         exes = list(install_dir.glob("*.exe"))
         return exes[0] if exes else None
 
+    # ── Permissions Manager ────────────────────────────────────────────
+
+    def _find_local_permissions_zip(self) -> Path | None:
+        """Locate the permissions-manager portable zip."""
+        import sys
+        candidates: list[Path] = []
+        if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+            candidates.append(Path(sys._MEIPASS) / "permissions-manager-portable.zip")
+        if getattr(sys, 'frozen', False):
+            candidates.append(Path(sys.executable).parent / "permissions-manager-portable.zip")
+        project_root = Path(__file__).resolve().parent.parent
+        candidates.append(project_root / "permissions-manager-portable.zip")
+        candidates.append(project_root / "dist" / "permissions-manager-portable.zip")
+        for p in candidates:
+            if p.exists():
+                return p
+        return None
+
+    def install_permissions_manager(self) -> bool:
+        """Install MicroClaw Permissions Manager (Electron portable)."""
+        install_dir = DEFAULT_PERMISSIONS_DIR
+
+        exe_path = install_dir / "MicroClawPermissions.exe"
+        if exe_path.exists():
+            self.log.info("检测到已有权限管理工具，将覆盖更新…")
+            try:
+                self._run(
+                    ["taskkill", "/F", "/IM", "MicroClawPermissions.exe"],
+                    capture_output=True, timeout=10,
+                )
+                time.sleep(1)
+            except Exception:
+                pass
+            shutil.rmtree(install_dir, ignore_errors=True)
+
+        local_zip = self._find_local_permissions_zip()
+        if local_zip:
+            self.log.step(f"从本地安装权限管理工具 ({local_zip.name})…")
+            return self._extract_permissions_zip(local_zip, install_dir)
+
+        self.log.warn("未找到权限管理工具安装包，跳过安装")
+        return True  # Non-fatal
+
+    def _extract_permissions_zip(self, zip_path: Path, install_dir: Path) -> bool:
+        """Extract permissions manager zip to install_dir."""
+        if not zipfile.is_zipfile(zip_path):
+            self.log.error("文件不是有效的 zip 包")
+            return False
+
+        self.log.step("解压权限管理工具…")
+        install_dir.mkdir(parents=True, exist_ok=True)
+
+        try:
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                zf.extractall(install_dir)
+        except Exception as e:
+            self.log.error(f"解压失败: {e}")
+            return False
+
+        exe_path = install_dir / "MicroClawPermissions.exe"
+
+        # electron-builder portable may nest inside a subfolder
+        subdirs = [d for d in install_dir.iterdir() if d.is_dir()]
+        if not exe_path.exists() and len(subdirs) == 1:
+            nested_exe = subdirs[0] / "MicroClawPermissions.exe"
+            if nested_exe.exists():
+                for item in subdirs[0].iterdir():
+                    dest = install_dir / item.name
+                    if dest.exists():
+                        if dest.is_dir():
+                            shutil.rmtree(dest)
+                        else:
+                            dest.unlink()
+                    shutil.move(str(item), str(dest))
+                subdirs[0].rmdir()
+
+        if exe_path.exists():
+            self.log.success(f"权限管理工具安装到 {install_dir}")
+            def _rollback(d=str(install_dir)):
+                shutil.rmtree(d, ignore_errors=True)
+            self._register_rollback("删除权限管理工具", _rollback)
+            return True
+
+        exes = list(install_dir.glob("*.exe"))
+        if exes:
+            self.log.success(f"权限管理工具安装到 {install_dir} (exe: {exes[0].name})")
+            def _rollback(d=str(install_dir)):
+                shutil.rmtree(d, ignore_errors=True)
+            self._register_rollback("删除权限管理工具", _rollback)
+            return True
+
+        self.log.error("解压后未找到可执行文件")
+        shutil.rmtree(install_dir, ignore_errors=True)
+        return False
+
+    def _find_permissions_exe(self) -> Path | None:
+        """Find the permissions manager exe."""
+        install_dir = DEFAULT_PERMISSIONS_DIR
+        exe = install_dir / "MicroClawPermissions.exe"
+        if exe.exists():
+            return exe
+        exes = list(install_dir.glob("*.exe"))
+        return exes[0] if exes else None
+
+    # ────────────────────── Weixin Plugin ──────────────────────
+
+    def _find_bundled_weixin_plugin(self) -> Path | None:
+        """Find the bundled openclaw-weixin plugin directory."""
+        import sys
+        candidates = []
+        # Bundled inside PyInstaller exe (_MEIPASS)
+        if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+            candidates.append(Path(sys._MEIPASS) / "plugins" / "openclaw-weixin")
+        # Next to the exe (distribution scenario)
+        if getattr(sys, 'frozen', False):
+            candidates.append(Path(sys.executable).parent / "plugins" / "openclaw-weixin")
+        # Project root (development scenario)
+        project_root = Path(__file__).resolve().parent.parent
+        candidates.append(project_root / "plugins" / "openclaw-weixin")
+        for p in candidates:
+            if p.is_dir() and (p / "package.json").exists():
+                return p
+        return None
+
+    def _enable_weixin_in_config(self):
+        """Enable openclaw-weixin plugin in openclaw.json after installation.
+
+        Also fixes the ``sourcePath`` recorded by ``openclaw plugins install``:
+        the original value points to a PyInstaller temp directory that is
+        deleted after the installer exits.  We rewrite it to match the
+        permanent ``installPath`` so the gateway can resolve the plugin on
+        any machine.
+        """
+        import json
+        config_path = Path.home() / ".openclaw" / "openclaw.json"
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
+            plugins = config.setdefault("plugins", {})
+            entries = plugins.setdefault("entries", {})
+            entries.setdefault("openclaw-weixin", {})["enabled"] = True
+
+            # Fix sourcePath → installPath so it survives across machines
+            installs = plugins.get("installs", {})
+            wx_install = installs.get("openclaw-weixin")
+            if isinstance(wx_install, dict):
+                install_path = wx_install.get("installPath", "")
+                if install_path:
+                    wx_install["source"] = "path"
+                    wx_install["sourcePath"] = install_path
+                    self.log.info(f"  已将 sourcePath 修正为 {install_path}")
+
+            config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+            self.log.info("  已在配置中启用微信插件")
+        except Exception as e:
+            self.log.warn(f"  无法在配置中启用微信插件: {e}")
+
+    def install_weixin_plugin(self) -> bool:
+        """Install the openclaw-weixin plugin via 'openclaw plugins install'."""
+        self.log.step("正在安装微信插件 (openclaw-weixin)…")
+
+        plugin_dir = self._find_bundled_weixin_plugin()
+        if not plugin_dir:
+            self.log.error("未找到微信插件安装包")
+            return False
+
+        openclaw_cmd = self._find_openclaw_cmd()
+        if not openclaw_cmd:
+            self.log.error("未找到 openclaw 命令，无法安装插件")
+            return False
+
+        env = self._get_env()
+        try:
+            proc = subprocess.Popen(
+                openclaw_cmd + ["plugins", "install", str(plugin_dir)],
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="replace",
+                bufsize=1,
+                env=env, creationflags=_CREATE_NO_WINDOW,
+            )
+            for line in proc.stdout:
+                stripped = line.rstrip()
+                if stripped:
+                    self.log.info(f"  plugin: {stripped}")
+            proc.wait(timeout=120)
+
+            if proc.returncode == 0:
+                self.log.success("微信插件安装成功")
+                # Enable the plugin in openclaw.json
+                self._enable_weixin_in_config()
+                return True
+            else:
+                self.log.error(f"微信插件安装失败 (exit {proc.returncode})")
+                return False
+        except subprocess.TimeoutExpired:
+            self.log.error("微信插件安装超时")
+            return False
+        except Exception as e:
+            self.log.error(f"微信插件安装失败: {e}")
+            return False
+
+    def create_permissions_shortcut(self) -> bool:
+        """Create a desktop shortcut for the Permissions Manager.
+
+        This shortcut always launches directly (outside sandbox).
+        """
+        self.log.step("Creating permissions manager shortcut…")
+
+        desktop = self._get_desktop_path()
+        perm_exe = self._find_permissions_exe()
+
+        if not perm_exe:
+            self.log.info("权限管理工具未安装，跳过快捷方式创建")
+            return True
+
+        return self._create_permissions_lnk(desktop, perm_exe)
+
+    def _create_permissions_lnk(self, desktop: Path, target_exe: Path) -> bool:
+        """Create a .lnk shortcut for the permissions manager."""
+        shortcut_path = desktop / "MicroClaw Permissions.lnk"
+
+        try:
+            # Use the exe's own embedded icon (shield) instead of main app icon
+            ico_arg = f'$s.IconLocation = "{target_exe},0";'
+
+            ps_script = (
+                f'$ws = New-Object -ComObject WScript.Shell;'
+                f'$s = $ws.CreateShortcut("{shortcut_path}");'
+                f'$s.TargetPath = "{target_exe}";'
+                f'$s.WorkingDirectory = "{target_exe.parent}";'
+                f'$s.Description = "MicroClaw Permissions Manager";'
+                f'{ico_arg}'
+                f'$s.Save()'
+            )
+            import base64
+            encoded = base64.b64encode(
+                ps_script.encode("utf-16-le")
+            ).decode("ascii")
+            self._run(
+                ["powershell", "-NoProfile", "-EncodedCommand", encoded],
+                capture_output=True, timeout=15,
+            )
+
+            if shortcut_path.exists():
+                self.log.success(f"Permissions shortcut created: {shortcut_path}")
+                def _rollback(p=str(shortcut_path)):
+                    try:
+                        Path(p).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                self._register_rollback("删除权限管理快捷方式", _rollback)
+                return True
+
+            self.log.warn("快捷方式创建失败")
+            return True  # Non-fatal
+        except Exception as e:
+            self.log.warn(f"快捷方式创建失败: {e}")
+            return True  # Non-fatal
+
     def create_desktop_shortcut(self) -> bool:
         """Create a desktop shortcut for the MicroClawDesktop client.
 
-        If the Electron client is installed, create a .lnk pointing to it.
-        Otherwise, fall back to a .url shortcut opening the gateway dashboard.
+        If Sandboxie is installed and enabled, the shortcut launches
+        MicroClaw inside the sandbox automatically.
+        Otherwise, creates a direct shortcut to the Electron app.
         """
         self.log.step("Creating desktop shortcut…")
 
         desktop = self._get_desktop_path()
         desktop_exe = self._find_desktop_exe()
 
-        if desktop_exe:
-            return self._create_lnk_shortcut(desktop, desktop_exe)
+        if desktop_exe and self.sandboxie_enabled and self.is_sandboxie_installed():
+            ok = self._create_sandboxed_lnk_shortcut(desktop, desktop_exe)
+        elif desktop_exe:
+            ok = self._create_lnk_shortcut(desktop, desktop_exe)
         else:
             self.log.info("桌面客户端未安装，创建浏览器快捷方式作为备选")
-            return self._create_url_shortcut(desktop)
+            ok = self._create_url_shortcut(desktop)
+
+        # Also create uninstall shortcut
+        self._create_uninstall_shortcut(desktop)
+        return ok
+
+    def _create_uninstall_shortcut(self, desktop: Path) -> bool:
+        """Copy installer to ~/.openclaw/ and create an uninstall shortcut on desktop."""
+        import sys
+        shortcut_path = desktop / "Uninstall MicroClaw.lnk"
+
+        # Copy installer exe to a persistent location
+        openclaw_dir = Path.home() / ".openclaw"
+        openclaw_dir.mkdir(parents=True, exist_ok=True)
+        installer_dest = openclaw_dir / "MicroClawInstaller.exe"
+
+        if getattr(sys, 'frozen', False):
+            src = Path(sys.executable)
+            if src.exists() and src != installer_dest:
+                try:
+                    shutil.copy2(src, installer_dest)
+                    self.log.info(f"安装程序已复制到 {installer_dest}")
+                except Exception as e:
+                    self.log.warn(f"无法复制安装程序: {e}")
+                    return False
+        elif not installer_dest.exists():
+            self.log.info("非打包模式，跳过卸载快捷方式创建")
+            return True
+
+        try:
+            ico_path = self._resolve_uninstall_icon()
+            ico_arg = ""
+            if ico_path:
+                ico_arg = f'$s.IconLocation = "{ico_path},0";'
+
+            # Use single-quoted paths in PowerShell to avoid interpolation issues,
+            # then cast to [string] for CreateShortcut which expects a string argument.
+            ps_script = (
+                f"$ws = New-Object -ComObject WScript.Shell;"
+                f"$s = $ws.CreateShortcut([string]'{shortcut_path}');"
+                f"$s.TargetPath = [string]'{installer_dest}';"
+                f'$s.Arguments = "--uninstall";'
+                f"$s.WorkingDirectory = [string]'{installer_dest.parent}';"
+                f"$s.Description = 'Uninstall MicroClaw';"
+                f"{ico_arg}"
+                f"$s.Save()"
+            )
+            import base64
+            encoded = base64.b64encode(
+                ps_script.encode("utf-16-le")
+            ).decode("ascii")
+            r = self._run(
+                ["powershell", "-NoProfile", "-EncodedCommand", encoded],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                timeout=15,
+            )
+
+            if shortcut_path.exists():
+                self.log.success(f"卸载快捷方式已创建: {shortcut_path}")
+                return True
+
+            self.log.warn(f"卸载快捷方式创建失败 (stdout={r.stdout.strip()}, stderr={r.stderr.strip()}, rc={r.returncode})")
+            return False
+        except Exception as e:
+            self.log.warn(f"创建卸载快捷方式异常: {e}")
+            return False
 
     def _get_desktop_path(self) -> Path:
         """Resolve the user's Desktop folder path."""
@@ -1536,143 +2124,701 @@ class WindowsSetup:
             self.log.warn(f"Could not create desktop shortcut: {e}")
             return True  # Non-fatal
 
+    # ────────────────────── Sandboxie ──────────────────────
+
+    @staticmethod
+    def is_sandboxie_installed() -> bool:
+        """Check if Sandboxie-Plus is already installed."""
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        return Path(program_files, "Sandboxie-Plus", "SandMan.exe").exists()
+
+    def install_sandboxie(self) -> bool:
+        """Install Sandboxie-Plus silently from the bundled installer."""
+        if self.is_sandboxie_installed():
+            self.log.info("Sandboxie-Plus 已安装，跳过")
+            return True
+
+        installer_path = self._find_bundled_sandboxie()
+        if not installer_path:
+            self.log.error("未找到 Sandboxie-Plus 安装包")
+            return False
+
+        self.log.step("正在安装 Sandboxie-Plus…")
+        try:
+            # Sandboxie-Plus uses Inno Setup / standard installer conventions
+            # Try /VERYSILENT first (Inno Setup), fall back to /S (NSIS)
+            result = subprocess.run(
+                [str(installer_path), "/VERYSILENT", "/SUPPRESSMSGBOXES",
+                 "/NORESTART", "/SP-"],
+                capture_output=True, text=True, timeout=120,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            if result.returncode != 0:
+                self.log.warn(f"Sandboxie 安装返回代码 {result.returncode}，尝试备用参数…")
+                result = subprocess.run(
+                    [str(installer_path), "/S"],
+                    capture_output=True, text=True, timeout=120,
+                    creationflags=_CREATE_NO_WINDOW,
+                )
+
+            if self.is_sandboxie_installed():
+                self.log.success("Sandboxie-Plus 安装成功")
+                return True
+            else:
+                self.log.error("Sandboxie-Plus 安装后未检测到，可能需要手动安装")
+                return False
+        except subprocess.TimeoutExpired:
+            self.log.error("Sandboxie-Plus 安装超时")
+            return False
+        except Exception as e:
+            self.log.error(f"Sandboxie-Plus 安装失败: {e}")
+            return False
+
+    def configure_sandboxie_for_microclaw(self) -> bool:
+        """Create a Sandboxie sandbox configured for MicroClaw."""
+        if not self.is_sandboxie_installed():
+            self.log.warn("Sandboxie 未安装，跳过沙箱配置")
+            return True
+
+        self.log.step("为 MicroClaw 配置 Sandboxie 沙箱…")
+        self._disable_sandman_notifications()
+
+        # Check if sandbox already exists
+        ini_path = Path(r"C:\Windows\Sandboxie.ini")
+        if ini_path.exists():
+            try:
+                # Sandboxie.ini is UTF-16 LE with BOM
+                raw = ini_path.read_bytes()
+                if raw[:2] == b'\xff\xfe':
+                    content = raw[2:].decode("utf-16-le")
+                else:
+                    content = raw.decode("utf-16-le")
+                if "[MicroClaw]" in content:
+                    self.log.info("沙箱 'MicroClaw' 已存在，跳过配置")
+                    return True
+            except Exception:
+                pass
+
+        # Use SbieIni.exe to safely modify config through SbieSvc service
+        # This avoids file locking issues with direct file writes
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        sbie_ini_exe = Path(program_files, "Sandboxie-Plus", "SbieIni.exe")
+
+        if sbie_ini_exe.exists():
+            result = self._configure_sandbox_via_sbie_ini(sbie_ini_exe)
+        else:
+            # Fallback: try direct file write
+            result = self._configure_sandbox_direct(ini_path)
+
+        return result
+
+    def _disable_sandman_notifications(self) -> None:
+        """Set ShowNotifications=false in Sandboxie-Plus.ini to suppress popups."""
+        ini_candidates = [
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files"),
+                 "Sandboxie-Plus", "PlusData", "Sandboxie-Plus.ini"),
+            Path(os.environ.get("LOCALAPPDATA", ""),
+                 "Xanasoft", "Sandboxie-Plus", "Sandboxie-Plus.ini"),
+        ]
+        ini_path = None
+        for p in ini_candidates:
+            if p.exists():
+                ini_path = p
+                break
+        if ini_path is None:
+            return
+
+        try:
+            lines = ini_path.read_text(encoding="utf-8").splitlines()
+        except Exception:
+            return
+
+        # Check if already set
+        in_options = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped.lower().startswith("["):
+                in_options = stripped.lower() == "[options]"
+            elif in_options and stripped.lower().startswith("shownotifications="):
+                if stripped.lower() == "shownotifications=false":
+                    return  # already disabled
+                # Replace true with false
+                break
+
+        new_lines = []
+        in_options = False
+        replaced = False
+        for line in lines:
+            stripped = line.strip()
+            if stripped.lower().startswith("["):
+                in_options = stripped.lower() == "[options]"
+            if in_options and stripped.lower().startswith("shownotifications=") and not replaced:
+                new_lines.append("ShowNotifications=false")
+                replaced = True
+            else:
+                new_lines.append(line)
+
+        if not replaced:
+            # Key not found — insert under [Options] section
+            final = []
+            inserted = False
+            for line in new_lines:
+                final.append(line)
+                if not inserted and line.strip().lower() == "[options]":
+                    final.append("ShowNotifications=false")
+                    inserted = True
+            if not inserted:
+                # No [Options] section — append one
+                final.append("[Options]")
+                final.append("ShowNotifications=false")
+            new_lines = final
+
+        try:
+            ini_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+            self.log.info("已禁用 Sandboxie-Plus 弹窗通知")
+        except Exception:
+            pass
+
+    def _run_sbie_ini(self, sbie_ini_exe: Path, *args: str) -> bool:
+        """Run a single SbieIni.exe command."""
+        try:
+            r = subprocess.run(
+                [str(sbie_ini_exe)] + list(args),
+                capture_output=True, text=True, timeout=10,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            return r.returncode == 0
+        except Exception:
+            return False
+
+    def _configure_sandbox_via_sbie_ini(self, sbie_ini_exe: Path) -> bool:
+        """Configure sandbox using SbieIni.exe (communicates with SbieSvc)."""
+        box = "MicroClaw"
+        settings = [
+            ("set", box, "Enabled", "y"),
+            ("set", box, "BlockNetworkFiles", "y"),
+            ("set", box, "ConfigLevel", "10"),
+            ("set", box, "BorderColor", "#02f6f6,ttl"),
+            ("append", box, "Template", "AutoRecoverIgnore"),
+            ("append", box, "Template", "LingerPrograms"),
+            ("set", box, "UseFileDeleteV2", "y"),
+            ("set", box, "UseRegDeleteV2", "y"),
+        ]
+
+        all_ok = True
+        for cmd, section, key, val in settings:
+            if not self._run_sbie_ini(sbie_ini_exe, cmd, section, key, val):
+                self.log.warn(f"SbieIni {cmd} {section}/{key} 失败")
+                all_ok = False
+
+        if all_ok:
+            self.log.success("已通过 SbieIni.exe 创建沙箱 'MicroClaw'")
+        else:
+            self.log.warn("部分沙箱配置失败，但不影响基本功能")
+        return True  # Non-fatal even if partial
+
+    def _configure_sandbox_direct(self, ini_path: Path) -> bool:
+        """Fallback: write sandbox config directly to Sandboxie.ini (UTF-16 LE)."""
+        sandbox_config = "\n[MicroClaw]\nEnabled=y\nBlockNetworkFiles=y\nBorderColor=#02f6f6,ttl\nTemplate=AutoRecoverIgnore\nTemplate=LingerPrograms\nConfigLevel=10\nUseFileDeleteV2=y\nUseRegDeleteV2=y\n"
+        try:
+            if ini_path.exists():
+                raw = ini_path.read_bytes()
+                if raw[:2] == b'\xff\xfe':
+                    content = raw[2:].decode("utf-16-le")
+                else:
+                    content = raw.decode("utf-16-le")
+                content = content.rstrip() + "\n" + sandbox_config.strip() + "\n"
+            else:
+                content = sandbox_config.strip() + "\n"
+            # Write with UTF-16 LE BOM
+            bom = b'\xff\xfe'
+            body = content.encode("utf-16-le")
+            ini_path.write_bytes(bom + body)
+            self.log.success("已直接写入沙箱配置")
+            return True
+        except PermissionError:
+            self.log.warn("无法写入 Sandboxie 配置文件（权限不足）")
+            return self._create_sandbox_via_start()
+        except Exception as e:
+            self.log.warn(f"沙箱配置失败: {e}")
+            return True
+
+    def _create_sandbox_via_start(self) -> bool:
+        """Create sandbox by running Start.exe which auto-creates the box."""
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        start_exe = Path(program_files, "Sandboxie-Plus", "Start.exe")
+        if not start_exe.exists():
+            return True
+        try:
+            # /box:MicroClaw /hide_window /silent — creates the sandbox entry if it doesn't exist
+            subprocess.run(
+                [str(start_exe), "/box:MicroClaw", "/silent", "cmd.exe", "/C", "exit"],
+                capture_output=True, timeout=15,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            self.log.info("已通过 Start.exe 初始化沙箱")
+            return True
+        except Exception:
+            return True  # Non-fatal
+
+    def _find_bundled_sandboxie(self) -> Path | None:
+        """Find the Sandboxie installer bundled with this installer."""
+        import sys
+        candidates = []
+        if getattr(sys, 'frozen', False):
+            candidates.append(Path(sys._MEIPASS) / "Sandboxie-Plus-x64-v1.17.2.exe")
+            candidates.append(Path(sys.executable).parent / "Sandboxie-Plus-x64-v1.17.2.exe")
+        # Development: look in Downloads
+        candidates.append(Path.home() / "Downloads" / "Sandboxie-Plus-x64-v1.17.2.exe")
+        # Also search for any Sandboxie installer
+        candidates.append(Path(__file__).parent.parent / "Sandboxie-Plus-x64-v1.17.2.exe")
+
+        for p in candidates:
+            if p.exists():
+                return p
+        return None
+
+    def _create_sandboxed_lnk_shortcut(self, desktop: Path, desktop_exe: Path) -> bool:
+        """Create the main desktop shortcut that launches MicroClaw via Sandboxie."""
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        start_exe = Path(program_files, "Sandboxie-Plus", "Start.exe")
+        if not start_exe.exists():
+            self.log.warn("Sandboxie Start.exe 未找到，创建普通快捷方式")
+            return self._create_lnk_shortcut(desktop, desktop_exe)
+
+        shortcut_path = desktop / "MicroClawDesktop.lnk"
+        # Clean stale shortcuts
+        for stale in ("OpenClaw.url", "OpenClaw.lnk", "MicroClaw (Sandboxed).lnk"):
+            (desktop / stale).unlink(missing_ok=True)
+
+        try:
+            ico_path = self._resolve_icon()
+
+            # Launch via: Start.exe /box:MicroClaw "path\to\MicroClawDesktop.exe"
+            args_val = f'/box:MicroClaw "{desktop_exe}"'
+
+            ps_script = (
+                f"$ws = New-Object -ComObject WScript.Shell;"
+                f"$s = $ws.CreateShortcut('{shortcut_path}');"
+                f"$s.TargetPath = '{start_exe}';"
+                f"$s.Arguments = '{args_val}';"
+                f"$s.WorkingDirectory = '{desktop_exe.parent}';"
+                f"$s.Description = 'MicroClaw (Sandboxie)';"
+            )
+            if ico_path:
+                ps_script += f"$s.IconLocation = '{ico_path},0';"
+            ps_script += "$s.Save()"
+
+            import base64
+            encoded = base64.b64encode(
+                ps_script.encode("utf-16-le")
+            ).decode("ascii")
+            self._run(
+                ["powershell", "-NoProfile", "-EncodedCommand", encoded],
+                capture_output=True, timeout=15,
+            )
+
+            if shortcut_path.exists():
+                self.log.success(f"沙箱快捷方式已创建: {shortcut_path}")
+                def _rollback_shortcut(p=str(shortcut_path)):
+                    try:
+                        Path(p).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                self._register_rollback("删除桌面快捷方式", _rollback_shortcut)
+                return True
+
+            self.log.warn("沙箱快捷方式创建失败，回退至普通快捷方式")
+            return self._create_lnk_shortcut(desktop, desktop_exe)
+        except Exception as e:
+            self.log.warn(f"沙箱快捷方式创建失败 ({e})，回退至普通快捷方式")
+            return self._create_lnk_shortcut(desktop, desktop_exe)
+
     # ────────────────────── Uninstall ──────────────────────
 
-    def uninstall(self) -> bool:
-        """Full uninstall: stop services, run openclaw uninstall, clean up."""
-        env = self._get_env()
-        cmd = self._find_openclaw_cmd()
+    def _uninstall_sandboxie(self) -> None:
+        """Silently uninstall Sandboxie-Plus and clean up its config/sandboxes."""
+        if not self.is_sandboxie_installed():
+            self.log.info("  Sandboxie-Plus 未安装，跳过")
+            return
 
-        # 1. Stop daemon
-        if cmd:
-            self.log.step("停止守护进程…")
-            try:
-                self._run(cmd + ["daemon", "stop"],
-                          capture_output=True, timeout=15, env=env)
-            except Exception:
-                pass
+        self.log.step("正在卸载 Sandboxie-Plus…")
 
-        # 2. Stop gateway
-        if cmd:
-            self.log.step("停止网关服务…")
-            try:
-                self._run(cmd + ["gateway", "stop"],
-                          capture_output=True, timeout=15, env=env)
-            except Exception:
-                pass
-
-        # 3. Kill desktop clients (both MicroClaw and official OpenClaw)
-        self.log.step("关闭桌面客户端…")
-        for exe in ("MicroClawDesktop.exe", "OpenClaw.exe"):
-            try:
-                self._run(["taskkill", "/F", "/IM", exe],
-                          capture_output=True, timeout=10)
-            except Exception:
-                pass
-        time.sleep(1)
-
-        # 4. openclaw uninstall --all --yes --non-interactive
-        uninstalled = False
-        if cmd:
-            self.log.step("执行 openclaw uninstall…")
-            try:
-                r = self._run(
-                    cmd + ["uninstall", "--all", "--yes", "--non-interactive"],
-                    capture_output=True, text=True, encoding="utf-8",
-                    errors="replace", timeout=120, env=env,
-                )
-                if r.returncode == 0:
-                    uninstalled = True
-                    self.log.success("openclaw uninstall 完成")
-            except Exception as e:
-                self.log.warn(f"openclaw uninstall 失败: {e}")
-
-        # 5. Fallback: npx
-        if not uninstalled:
-            self.log.step("使用 npx 执行卸载…")
-            npx = self._find_npx()
-            if npx:
-                try:
-                    self._run(
-                        npx + ["-y", "openclaw", "uninstall", "--all", "--yes", "--non-interactive"],
-                        capture_output=True, text=True, encoding="utf-8",
-                        errors="replace", timeout=120, env=env,
-                    )
-                    self.log.success("npx openclaw uninstall 完成")
-                except Exception as e:
-                    self.log.warn(f"npx 卸载失败: {e}")
-
-        # 6. npm uninstall -g openclaw
-        self.log.step("卸载 openclaw 命令…")
-        npm = self._get_npm_path()
-        if npm:
+        # Stop Sandboxie service and UI before uninstall
+        for proc_name in ("SandMan.exe", "SbieSvc.exe", "Start.exe"):
             try:
                 self._run(
-                    [npm, "uninstall", "-g", "openclaw"],
-                    capture_output=True, text=True, encoding="utf-8",
-                    errors="replace", timeout=120, env=env,
+                    ["taskkill", "/F", "/IM", proc_name],
+                    capture_output=True, timeout=10,
                 )
-                self.log.success("npm uninstall -g openclaw 完成")
-            except Exception as e:
-                self.log.warn(f"npm uninstall openclaw 失败: {e}")
+            except Exception:
+                pass
 
-        # 7. Remove .openclaw-node and clean PATH
+        program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        sandboxie_dir = Path(program_files, "Sandboxie-Plus")
+        uninstaller = sandboxie_dir / "unins000.exe"
+
+        if uninstaller.exists():
+            try:
+                # Inno Setup silent uninstall — /VERYSILENT skips all UI
+                result = self._run(
+                    [str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES",
+                     "/NORESTART"],
+                    capture_output=True, text=True, timeout=120,
+                )
+                if result.returncode == 0:
+                    self.log.success("Sandboxie-Plus 卸载程序已执行")
+                else:
+                    self.log.warn(f"Sandboxie 卸载返回代码 {result.returncode}")
+            except subprocess.TimeoutExpired:
+                self.log.warn("Sandboxie 卸载超时")
+            except Exception as e:
+                self.log.warn(f"Sandboxie 卸载失败: {e}")
+            # Wait for uninstaller to finish cleaning up
+            time.sleep(2)
+        else:
+            self.log.warn("未找到 Sandboxie 卸载程序 (unins000.exe)")
+
+        # Clean up Sandboxie configuration file
+        ini_path = Path(r"C:\Windows\Sandboxie.ini")
+        if ini_path.exists():
+            try:
+                ini_path.unlink()
+                self.log.info("  已删除 Sandboxie.ini")
+            except Exception as e:
+                self.log.warn(f"  无法删除 Sandboxie.ini: {e}")
+
+        # Clean up Sandboxie-Plus user config
+        plus_ini_dirs = [
+            Path(program_files, "Sandboxie-Plus", "PlusData"),
+            Path(os.environ.get("LOCALAPPDATA", ""),
+                 "Xanasoft", "Sandboxie-Plus"),
+        ]
+        for d in plus_ini_dirs:
+            if d.exists():
+                shutil.rmtree(d, ignore_errors=True)
+                self.log.info(f"  已删除 {d}")
+
+        # Remove sandbox folders (default location)
+        sandbox_dir = Path(r"C:\Sandbox")
+        if sandbox_dir.exists():
+            shutil.rmtree(sandbox_dir, ignore_errors=True)
+            self.log.info("  已删除 C:\\Sandbox")
+
+        # Remove residual Sandboxie-Plus directory if still present
+        if sandboxie_dir.exists():
+            shutil.rmtree(sandboxie_dir, ignore_errors=True)
+            self.log.info(f"  已删除 {sandboxie_dir}")
+
+    def _uninstall_stop_daemon(self) -> None:
+        """Stop the openclaw daemon (scheduled task)."""
+        self.log.step("停止守护进程…")
+
+        # Fast path: check if the scheduled task even exists before invoking
+        # the slow openclaw CLI (which takes 20-80s to cold-start via Node.js).
+        try:
+            r = self._run(
+                ["schtasks", "/Query", "/TN", "OpenClaw Gateway"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if r.returncode != 0:
+                self.log.info("  守护进程未安装，跳过")
+                return
+        except Exception:
+            self.log.info("  守护进程未安装，跳过")
+            return
+
+        # Task exists — stop and unregister it directly via schtasks
+        try:
+            self._run(
+                ["schtasks", "/End", "/TN", "OpenClaw Gateway"],
+                capture_output=True, timeout=10,
+            )
+            self.log.info("  已停止守护进程任务")
+        except Exception:
+            pass
+        try:
+            self._run(
+                ["schtasks", "/Delete", "/TN", "OpenClaw Gateway", "/F"],
+                capture_output=True, timeout=10,
+            )
+            self.log.info("  已删除守护进程任务")
+        except Exception:
+            pass
+
+    @staticmethod
+    def _clean_gateway_lock_files(log=None) -> int:
+        """Remove stale gateway lock files from %LOCALAPPDATA%/Temp/openclaw/.
+
+        OpenClaw stores gateway locks at:
+          <LOCALAPPDATA>/Temp/openclaw/gateway.<hash>.lock
+        These locks persist after a force-kill and block the next gateway start.
+        Returns the number of lock files removed.
+        """
+        import glob
+        lock_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Temp" / "openclaw"
+        removed = 0
+        for lock_file in glob.glob(str(lock_dir / "gateway.*.lock")):
+            try:
+                Path(lock_file).unlink()
+                removed += 1
+                if log:
+                    log.info(f"  已删除锁文件 {Path(lock_file).name}")
+            except Exception:
+                pass
+        return removed
+
+    def _uninstall_stop_gateway(self) -> None:
+        """Stop the openclaw gateway process."""
+        self.log.step("停止网关服务…")
+        # Kill node.exe processes running the gateway directly — much faster
+        # than invoking `openclaw gateway stop` which cold-starts Node.js CLI.
+        try:
+            r = self._run(
+                ["taskkill", "/F", "/IM", "node.exe", "/T"],
+                capture_output=True, text=True, timeout=10,
+            )
+            if r.returncode == 0:
+                self.log.info("  已终止 node.exe 进程")
+                time.sleep(2)
+            else:
+                self.log.info("  node.exe 未运行")
+        except Exception:
+            self.log.info("  node.exe 未运行")
+        # Always clean stale lock files (they survive force-kill)
+        self._clean_gateway_lock_files(self.log)
+
+    def _uninstall_kill_desktop(self) -> None:
+        """Kill desktop client and permissions manager processes."""
+        self.log.step("关闭桌面客户端…")
+        for exe in ("MicroClawDesktop.exe", "OpenClaw.exe", "MicroClawPermissions.exe"):
+            try:
+                r = self._run(["taskkill", "/F", "/IM", exe],
+                              capture_output=True, text=True, timeout=10)
+                if r.returncode == 0:
+                    self.log.info(f"  已终止 {exe}")
+                else:
+                    self.log.info(f"  {exe} 未运行")
+            except Exception:
+                self.log.info(f"  {exe} 未运行")
+        time.sleep(1)
+
+    def _uninstall_openclaw(self) -> None:
+        """Skip the slow openclaw CLI uninstall.
+
+        The openclaw CLI cold-starts Node.js (20-80s) and then runs
+        uninstall logic that is fully covered by the direct cleanup
+        steps that follow (_uninstall_clean_node, _uninstall_clean_config,
+        etc.).  Skipping this avoids a 120s timeout on slow machines.
+        """
+        self.log.info("  跳过 openclaw CLI 卸载（后续步骤直接清理文件）")
+
+    def _uninstall_npx_fallback(self, env: dict) -> None:
+        """Fallback uninstall via npx — no longer used (kept for API compat)."""
+        pass
+
+    def _uninstall_npm(self) -> None:
+        """Uninstall openclaw from system-level npm global (if any).
+
+        The managed .openclaw-node is deleted entirely by _uninstall_clean_node,
+        but a system Node.js (e.g. C:\\Program Files\\nodejs) may also have
+        openclaw installed globally.  Clean that up too.
+        """
+        self.log.step("清理系统全局 openclaw…")
+
+        # 1. Try system npm (not our managed one — that gets rmtree'd later)
+        system_npm = None
+        for candidate in [
+            Path("C:/Program Files/nodejs/npm.cmd"),
+            Path("C:/Program Files (x86)/nodejs/npm.cmd"),
+        ]:
+            if candidate.exists():
+                system_npm = str(candidate)
+                break
+        if not system_npm:
+            # Search PATH but skip our managed dir
+            for p in os.environ.get("PATH", "").split(os.pathsep):
+                npm_cmd = Path(p) / "npm.cmd"
+                if npm_cmd.exists() and str(self.node_dir) not in str(npm_cmd):
+                    system_npm = str(npm_cmd)
+                    break
+
+        if system_npm:
+            try:
+                r = self._run(
+                    [system_npm, "uninstall", "-g", "openclaw"],
+                    capture_output=True, text=True, encoding="utf-8",
+                    errors="replace", timeout=30,
+                )
+                if r.returncode == 0:
+                    self.log.info(f"  已从系统 npm 卸载 openclaw ({system_npm})")
+                else:
+                    self.log.info(f"  系统 npm 无全局 openclaw")
+            except Exception:
+                self.log.info(f"  系统 npm uninstall 跳过")
+        else:
+            self.log.info("  未找到系统 npm")
+
+        # 2. Direct cleanup: remove openclaw files from %APPDATA%\npm
+        npm_global = Path(os.environ.get("APPDATA", "")) / "npm"
+        if npm_global.exists():
+            # Remove openclaw shims
+            for name in ("openclaw", "openclaw.cmd", "openclaw.ps1"):
+                p = npm_global / name
+                if p.exists():
+                    try:
+                        p.unlink()
+                        self.log.info(f"  已删除 {p}")
+                    except Exception:
+                        pass
+            # Remove openclaw package dir
+            pkg_dir = npm_global / "node_modules" / "openclaw"
+            if pkg_dir.exists():
+                shutil.rmtree(pkg_dir, ignore_errors=True)
+                self.log.info(f"  已删除 {pkg_dir}")
+
+    def _uninstall_clean_node(self) -> None:
+        """Remove .openclaw-node directory and clean PATH."""
         self.log.step("清理 Node 环境…")
         node_dir = self.node_dir
         if node_dir.exists():
             self._remove_from_system_path(str(node_dir))
+            self.log.info(f"  从 PATH 中移除 {node_dir}")
+            # Log files being deleted
+            try:
+                count = sum(1 for _ in node_dir.rglob("*") if _.is_file())
+                self.log.info(f"  正在删除 {count} 个文件…")
+            except Exception:
+                pass
             shutil.rmtree(node_dir, ignore_errors=True)
             self.log.info(f"  已删除 {node_dir}")
+        else:
+            self.log.info(f"  {node_dir} 不存在，跳过")
 
-        # 8. Remove official OpenClaw desktop app if present
+        # Also clean npm global bin from PATH (add_to_path adds this too)
+        npm_global = Path.home() / "AppData" / "Roaming" / "npm"
+        self._remove_from_system_path(str(npm_global))
+        self.log.info(f"  从 PATH 中移除 {npm_global}")
+
+        # Broadcast WM_SETTINGCHANGE so Explorer picks up PATH changes
+        try:
+            import ctypes
+            HWND_BROADCAST = 0xFFFF
+            WM_SETTINGCHANGE = 0x001A
+            ctypes.windll.user32.SendMessageTimeoutW(
+                HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", 0x0002, 5000, None)
+        except Exception:
+            pass
+
+    def _uninstall_clean_official(self) -> None:
+        """Remove official OpenClaw desktop app if present."""
         official_dir = Path.home() / "AppData" / "Local" / "Programs" / "OpenClaw"
+        if not official_dir.exists():
+            self.log.info("  未发现官方 OpenClaw 客户端")
+            return
+        self.log.step("清理官方 OpenClaw 客户端…")
+        uninstaller = official_dir / "Uninstall OpenClaw.exe"
+        if uninstaller.exists():
+            try:
+                self._run([str(uninstaller), "/S"], capture_output=True, timeout=60)
+                self.log.success("官方 OpenClaw 卸载程序已执行")
+                time.sleep(2)
+            except Exception as e:
+                self.log.warn(f"官方卸载程序执行失败: {e}")
+        runtime_bin = official_dir / "resources" / "runtime" / "bin"
+        if runtime_bin.exists():
+            self._remove_from_system_path(str(runtime_bin))
         if official_dir.exists():
-            self.log.step("清理官方 OpenClaw 客户端…")
-            # Run its uninstaller silently if available
-            uninstaller = official_dir / "Uninstall OpenClaw.exe"
-            if uninstaller.exists():
-                try:
-                    self._run(
-                        [str(uninstaller), "/S"],
-                        capture_output=True, timeout=60,
-                    )
-                    self.log.success("官方 OpenClaw 卸载程序已执行")
-                    time.sleep(2)
-                except Exception as e:
-                    self.log.warn(f"官方卸载程序执行失败: {e}")
-            # Clean up remnants
-            runtime_bin = official_dir / "resources" / "runtime" / "bin"
-            if runtime_bin.exists():
-                self._remove_from_system_path(str(runtime_bin))
-            if official_dir.exists():
-                shutil.rmtree(official_dir, ignore_errors=True)
-                self.log.info(f"  已删除 {official_dir}")
+            shutil.rmtree(official_dir, ignore_errors=True)
+            self.log.info(f"  已删除 {official_dir}")
 
-        # 10. Remove desktop client
+    def _uninstall_clean_desktop(self) -> None:
+        """Remove the MicroClaw desktop client directory and app data."""
         self.log.step("删除桌面客户端…")
         install_dir = DEFAULT_DESKTOP_DIR
         if install_dir.exists():
+            try:
+                count = sum(1 for _ in install_dir.rglob("*") if _.is_file())
+                self.log.info(f"  正在删除 {count} 个文件…")
+            except Exception:
+                pass
             shutil.rmtree(install_dir, ignore_errors=True)
             self.log.info(f"  已删除 {install_dir}")
+        else:
+            self.log.info(f"  {install_dir} 不存在，跳过")
 
-        # 11. Remove ~/.openclaw config directory
+        # Clean Electron app data (Local Storage, chat history, caches)
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            for name in ("microclaw", "MicroClawDesktop"):
+                app_dir = Path(appdata) / name
+                if app_dir.exists():
+                    shutil.rmtree(app_dir, ignore_errors=True)
+                    self.log.info(f"  已删除应用数据 {app_dir}")
+
+    def _uninstall_clean_permissions(self) -> None:
+        """Remove the permissions manager directory and app data."""
+        self.log.step("删除权限管理工具…")
+        install_dir = DEFAULT_PERMISSIONS_DIR
+        if install_dir.exists():
+            shutil.rmtree(install_dir, ignore_errors=True)
+            self.log.info(f"  已删除 {install_dir}")
+        else:
+            self.log.info(f"  {install_dir} 不存在，跳过")
+
+        appdata = os.environ.get("APPDATA", "")
+        if appdata:
+            for name in ("microclaw-permissions-manager", "MicroClawPermissions"):
+                app_dir = Path(appdata) / name
+                if app_dir.exists():
+                    shutil.rmtree(app_dir, ignore_errors=True)
+                    self.log.info(f"  已删除应用数据 {app_dir}")
+
+    def _uninstall_clean_config(self) -> None:
+        """Remove ~/.openclaw config directory."""
         self.log.step("清理配置目录…")
         openclaw_config = Path.home() / ".openclaw"
         if openclaw_config.exists():
+            # List key files being removed
+            for f in openclaw_config.iterdir():
+                self.log.info(f"  删除 {f.name}")
             shutil.rmtree(openclaw_config, ignore_errors=True)
             self.log.info(f"  已删除 {openclaw_config}")
+        else:
+            self.log.info("  配置目录不存在，跳过")
 
-        # 12. Remove desktop shortcuts
+    def _uninstall_clean_shortcuts(self) -> None:
+        """Remove desktop shortcuts."""
         self.log.step("删除快捷方式…")
         desktop = self._get_desktop_path()
+        removed = 0
         for name in ("MicroClawDesktop.lnk", "MicroClawDesktop.url",
                       "MicroClaw.lnk", "MicroClaw.url",
-                      "OpenClaw.lnk", "OpenClaw.url"):
+                      "OpenClaw.lnk", "OpenClaw.url",
+                      "MicroClaw Permissions.lnk",
+                      "Uninstall MicroClaw.lnk", "卸载 MicroClaw.lnk"):
             p = desktop / name
             if p.exists():
                 p.unlink(missing_ok=True)
                 self.log.info(f"  已删除 {p.name}")
+                removed += 1
+        if removed == 0:
+            self.log.info("  未发现快捷方式")
 
+    def uninstall(self) -> bool:
+        """Full uninstall: stop services, clean up everything."""
+        self._uninstall_stop_daemon()
+        self._uninstall_stop_gateway()
+        self._uninstall_kill_desktop()
+        self._uninstall_openclaw()
+        self._uninstall_npm()           # system-level global cleanup
+        self._uninstall_clean_node()    # delete managed .openclaw-node
+        self._uninstall_clean_official()
+        self._uninstall_clean_desktop()
+        self._uninstall_clean_permissions()
+        self._uninstall_sandboxie()
+        self._uninstall_clean_config()
+        self._uninstall_clean_shortcuts()
         self.log.success("卸载完成")
         return True
 
@@ -1688,24 +2834,72 @@ class WindowsSetup:
             return [found]
         return None
 
-    def _resolve_icon(self) -> Path | None:
-        """Find and ensure microclaw.ico is in ~/.openclaw/."""
+    def _resolve_packaged_icon(self, source_name: str, target_name: str) -> Path | None:
+        """Find an installer-bundled icon and copy it to ~/.openclaw/."""
         import sys
-        target_ico = Path.home() / ".openclaw" / "microclaw.ico"
+        target_ico = Path.home() / ".openclaw" / target_name
         if target_ico.exists():
             return target_ico
         candidates = [
-            Path(__file__).parent.parent / "microclaw.ico",
+            Path(__file__).parent.parent / source_name,
         ]
         if getattr(sys, 'frozen', False):
-            candidates.insert(0, Path(sys._MEIPASS) / "microclaw.ico")
-            candidates.insert(1, Path(sys.executable).parent / "microclaw.ico")
+            candidates.insert(0, Path(sys._MEIPASS) / source_name)
+            candidates.insert(1, Path(sys.executable).parent / source_name)
         for ico in candidates:
             if ico.exists():
                 target_ico.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ico, target_ico)
                 return target_ico
         return None
+
+    def _resolve_icon(self) -> Path | None:
+        """Find and ensure microclaw.ico is in ~/.openclaw/."""
+        return self._resolve_packaged_icon("microclaw.ico", "microclaw.ico")
+
+    def _resolve_uninstall_icon(self) -> Path | None:
+        """Find and ensure the uninstall shortcut icon is in ~/.openclaw/."""
+        return self._resolve_packaged_icon("uninstall_microclaw.ico", "uninstall_microclaw.ico")
+
+    def _add_defender_exclusions(self, dirs: list[Path]) -> None:
+        """Best-effort: add Windows Defender exclusions for multiple directories.
+
+        Real-time AV scanning thousands of JS/EXE files is the primary cause
+        of slow gateway startup on Windows.  Batches all dirs into one call
+        to avoid multiple UAC prompts.
+        """
+        existing = [d for d in dirs if d.exists()]
+        if not existing:
+            return
+
+        # Try without elevation first
+        paths_arg = ",".join(f'"{d}"' for d in existing)
+        try:
+            r = self._run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"Add-MpPreference -ExclusionPath {paths_arg}"],
+                capture_output=True, text=True, timeout=15,
+            )
+            if r.returncode == 0:
+                for d in existing:
+                    self.log.info(f"  Defender exclusion added: {d}")
+                return
+        except Exception:
+            pass
+
+        # Needs admin — single elevated call for all dirs
+        safe_paths = ",".join(f"''{str(d).replace(chr(39), chr(39)*2)}''" for d in existing)
+        try:
+            self._run(
+                ["powershell", "-NoProfile", "-Command",
+                 f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
+                 f"-ArgumentList '-NoProfile','-Command','Add-MpPreference -ExclusionPath {safe_paths}'"],
+                capture_output=True, timeout=30,
+            )
+            for d in existing:
+                self.log.info(f"  Defender exclusion added (elevated): {d}")
+        except Exception as e:
+            self.log.debug(f"  Defender exclusion skipped (needs admin): {e}")
 
     def _find_openclaw_cmd(self) -> list[str] | None:
         """Find openclaw executable on Windows.

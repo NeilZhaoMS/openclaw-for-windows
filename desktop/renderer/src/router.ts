@@ -5,22 +5,17 @@ const router = createRouter({
   routes: [
     {
       path: "/",
-      redirect: "/chat",
+      redirect: "/home",
+    },
+    {
+      path: "/home",
+      name: "home",
+      component: () => import("@/views/HomeView.vue"),
     },
     {
       path: "/chat/:agentId?",
       name: "chat",
       component: () => import("@/views/ChatView.vue"),
-    },
-    {
-      path: "/channels",
-      name: "channels",
-      component: () => import("@/views/ChannelsView.vue"),
-    },
-    {
-      path: "/tasks",
-      name: "tasks",
-      component: () => import("@/views/TasksView.vue"),
     },
     {
       path: "/settings/:section?",
@@ -31,6 +26,11 @@ const router = createRouter({
       path: "/setup",
       name: "setup",
       component: () => import("@/views/SetupWizard.vue"),
+    },
+    {
+      path: "/plugins",
+      name: "plugins",
+      component: () => import("@/views/PluginsView.vue"),
     },
   ],
 });

@@ -15,14 +15,14 @@ def _get_app_dir() -> Path:
     """Return the directory where the exe (or script) lives."""
     if getattr(sys, 'frozen', False):
         return Path(sys.executable).parent
-    return Path.cwd()
+    return Path(__file__).resolve().parent.parent
 
 
 def _get_bundled_dir() -> Path:
     """Return the directory with bundled resources (_MEIPASS or CWD)."""
     if getattr(sys, 'frozen', False):
         return Path(sys._MEIPASS)
-    return Path.cwd()
+    return Path(__file__).resolve().parent.parent
 
 # We bundle a tiny YAML-like serialiser so the user doesn't need pyyaml.
 # For real YAML we fall back to pyyaml if available.
@@ -70,7 +70,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "provider": "anthropic",
         "base_url": os.environ.get("MODEL_BASE_URL", ""),
         "api_key": os.environ.get("MODEL_API_KEY", ""),
-        "model_name": "claude-opus-4-6",
+        "model_name": os.environ.get("MODEL_NAME", "claude-opus-4-6"),
     },
     "gateway": {
         "port": 18789,
@@ -88,7 +88,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "allowManaged": [],
     },
     "logging": {
-        "log_dir": "./logs",
+        "log_dir": str(_get_app_dir() / "logs"),
         "verbose": True,
     },
 }

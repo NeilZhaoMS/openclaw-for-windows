@@ -34,6 +34,9 @@ export const useChatStore = defineStore("chat", () => {
   const lastError = ref<string | null>(null);
   const wsConnected = ref(false);
 
+  /** Prompt text to pre-fill in the chat input after navigation. */
+  const pendingPrompt = ref<string | null>(null);
+
   /** Per-agent last message preview text */
   const lastMessageMap = ref<Record<string, string>>({});
 
@@ -84,6 +87,9 @@ export const useChatStore = defineStore("chat", () => {
     return true;
   }
 
+  // ── Load-history sequence counter (discard stale results) ──
+  let _loadSeq = 0;
+
   // ── Helpers ──
 
   function extractText(message: unknown): string | null {
@@ -122,26 +128,32 @@ export const useChatStore = defineStore("chat", () => {
 
   /** Fetch history from the gateway for the current session. */
   async function loadHistory() {
+    const seq = ++_loadSeq;
     loading.value = true;
     lastError.value = null;
     try {
       const key = resolvedSessionKey.value || sessionKey.value;
       const res = await window.openclaw.chat.loadHistory(key);
+      // Discard stale result — a newer loadHistory() was called while we awaited
+      if (seq !== _loadSeq) return;
       const raw = Array.isArray(res.messages) ? res.messages : [];
       messages.value = raw as ChatMessage[];
       // Update last message preview for this session
       _updateLastPreview();
-      // Clear streaming state — history includes finalized messages
-      streamText.value = "";
-      streaming.value = false;
-      chatRunId.value = null;
-      streamStartedAt.value = null;
+      // Only clear streaming state if we're not actively streaming
+      // (a new stream may have started while loadHistory was in flight)
+      if (!streaming.value) {
+        streamText.value = "";
+        chatRunId.value = null;
+        streamStartedAt.value = null;
+      }
       // Remove from cache since we now have authoritative data
       sessionStateCache.delete(sessionKey.value);
     } catch (err) {
+      if (seq !== _loadSeq) return;
       lastError.value = String(err);
     } finally {
-      loading.value = false;
+      if (seq === _loadSeq) loading.value = false;
     }
   }
 
@@ -364,6 +376,48 @@ export const useChatStore = defineStore("chat", () => {
     }
   }
 
+  /** Delete a session — cleans up cache and switches away without re-adding. */
+  function deleteSession(key: string) {
+    // Clean up cached streaming state
+    sessionStateCache.delete(key);
+    delete lastMessageMap.value[key];
+
+    const sessionStore = useSessionStore();
+    sessionStore.removeSession(key);
+
+    // If deleting the active session, switch away WITHOUT syncing old state
+    if (sessionKey.value === key) {
+      if (sessionStore.sortedSessions.length > 0) {
+        // Jump to the most recent remaining session (skip _syncToSessionStore)
+        const target = sessionStore.sortedSessions[0].key;
+        sessionKey.value = target;
+        resolvedSessionKey.value = null;
+        sessionStore.ensureSession(target);
+        if (!_restoreState(target)) {
+          messages.value = [];
+          streamText.value = "";
+          streaming.value = false;
+          chatRunId.value = null;
+          streamStartedAt.value = null;
+          lastError.value = null;
+          loadHistory();
+        }
+      } else {
+        // No sessions left — create a fresh one (skip _syncToSessionStore)
+        const newKey = `session-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        sessionKey.value = newKey;
+        resolvedSessionKey.value = null;
+        messages.value = [];
+        streamText.value = "";
+        streaming.value = false;
+        chatRunId.value = null;
+        streamStartedAt.value = null;
+        lastError.value = null;
+        sessionStore.ensureSession(newKey);
+      }
+    }
+  }
+
   return {
     sessionKey,
     resolvedSessionKey,
@@ -377,6 +431,7 @@ export const useChatStore = defineStore("chat", () => {
     lastError,
     wsConnected,
     lastMessageMap,
+    pendingPrompt,
     extractText,
     switchSession,
     loadHistory,
@@ -384,5 +439,6 @@ export const useChatStore = defineStore("chat", () => {
     handleChatEvent,
     abort,
     newSession,
+    deleteSession,
   };
 });

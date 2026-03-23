@@ -110,6 +110,26 @@ contextBridge.exposeInMainWorld("openclaw", {
     list: () => ipcRenderer.invoke("channels:list"),
   },
 
+  // --- WeChat Plugin ---
+  plugin: {
+    weixin: {
+      getStatus: () => ipcRenderer.invoke("plugin:weixin:get-status"),
+      setEnabled: (enabled: boolean) => ipcRenderer.invoke("plugin:weixin:set-enabled", enabled),
+      login: () => ipcRenderer.invoke("plugin:weixin:login"),
+      cancelLogin: () => ipcRenderer.invoke("plugin:weixin:cancel-login"),
+      onLoginOutput: (callback: (text: string) => void) => {
+        const handler = (_event: any, text: string) => callback(text);
+        ipcRenderer.on("plugin:weixin:login-output", handler);
+        return () => ipcRenderer.removeListener("plugin:weixin:login-output", handler);
+      },
+      onLoginDone: (callback: (result: { code: number | null }) => void) => {
+        const handler = (_event: any, result: any) => callback(result);
+        ipcRenderer.on("plugin:weixin:login-done", handler);
+        return () => ipcRenderer.removeListener("plugin:weixin:login-done", handler);
+      },
+    },
+  },
+
   // --- Model testing ---
   model: {
     testConnection: (params: { baseUrl: string; apiKey: string; apiFormat: string; modelName: string }) =>
@@ -127,4 +147,10 @@ contextBridge.exposeInMainWorld("openclaw", {
     maximize: () => ipcRenderer.invoke("window:maximize"),
     close: () => ipcRenderer.invoke("window:close"),
   },
+
+  // --- Shell ---
+  shell: {
+    openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
+  },
+
 });

@@ -9,7 +9,7 @@
 - **自动安装 Git**：从 npmmirror 镜像下载 PortableGit，无需手动安装
 - **WSL2 模式**：自动安装 Ubuntu 24.04 → Node.js → pnpm → OpenClaw，配置 systemd
 - **Windows 原生模式**：从 npmmirror 下载 Node.js，直接在 Windows 上安装 OpenClaw
-- 自动写入 LiteLLM 模型配置并启动 Gateway 服务
+- 自动写入模型配置并启动 Gateway 服务
 - npm registry 自动切换淘宝源，国内下载不卡
 - 图形化部署界面，适合非技术人员使用
 - 可打包为单文件 exe，双击即用
@@ -51,7 +51,7 @@ cp .env.example .env
 编辑 `.env`：
 
 ```ini
-MODEL_BASE_URL=https://your-litellm-proxy-url.example.com
+MODEL_BASE_URL=https://your-model-endpoint.example.com
 MODEL_API_KEY=sk-your-api-key-here
 ```
 
@@ -107,7 +107,7 @@ python deploy.py
 | 配置项 | 位置 | 说明 |
 |---|---|---|
 | `MODEL_API_KEY` | `.env` | **必填** — 你的 LLM API 密钥 |
-| `MODEL_BASE_URL` | `.env` | **必填** — LiteLLM 代理端点 |
+| `MODEL_BASE_URL` | `.env` | **必填** — 模型 API 端点 |
 | WSL 发行版、Node 版本等 | `config.yaml` | 可选，默认值已可直接使用 |
 
 ## 要求
