@@ -656,12 +656,12 @@ function connectGatewayWs(): void {
       if (gatewaySpawnedByUs && !postSpawnRestartDone) {
         postSpawnRestartDone = true;
         setTimeout(async () => {
-          console.log("[gateway-ws] post-spawn: asking openclaw to restart gateway");
-          mainWindow?.webContents.send("gateway:log", "[startup] 正在请求 openclaw 重启网关以激活插件通道…");
+          console.log("[gateway-ws] post-spawn: reloading gateway to activate plugin channels");
+          mainWindow?.webContents.send("gateway:log", "[startup] 正在重启网关以激活插件通道…");
           try {
-            await gwClient?.sendChat(mainSessionKey || "main", "/gateway restart");
+            await gwClient?.reload();
           } catch (err: any) {
-            console.error("[gateway-ws] post-spawn restart chat failed:", err.message);
+            console.error("[gateway-ws] post-spawn reload failed:", err.message);
           }
         }, 5000);
       }
@@ -1018,9 +1018,15 @@ function registerIpcHandlers(): void {
     }
     return new Promise<{ ok: boolean; error?: string }>((resolve) => {
       const args = [entryPath, "channels", "login", "--channel", "openclaw-weixin"];
+      const stateDir = getOpenClawStateDir();
+      const compileCacheDir = path.join(stateDir, "compile-cache");
       const spawnOpts: any = {
         cwd: path.dirname(entryPath),
-        env: { ...process.env, OPENCLAW_STATE_DIR: getOpenClawStateDir() },
+        env: {
+          ...process.env,
+          OPENCLAW_STATE_DIR: stateDir,
+          NODE_COMPILE_CACHE: compileCacheDir,
+        },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
       };
@@ -1047,13 +1053,15 @@ function registerIpcHandlers(): void {
         if (!settled) { settled = true; resolve({ ok: code === 0, error: code !== 0 ? `Exit code ${code}` : undefined }); }
         // After successful login, ask openclaw to restart gateway so weixin channel starts
         if (code === 0) {
-          console.log("[weixin-login] Login succeeded — asking openclaw to restart gateway");
+          console.log("[weixin-login] Login succeeded — will send /gateway restart in 2s");
           mainWindow?.webContents.send("gateway:log", "[weixin] 登录成功，正在重启网关以激活微信通道…");
           setTimeout(async () => {
             try {
+              console.log(`[weixin-login] gwClient=${gwClient ? "connected" : "null"}, sending /gateway restart`);
               await gwClient?.sendChat("main", "/gateway restart");
+              console.log("[weixin-login] /gateway restart sent successfully");
             } catch (err: any) {
-              console.error("[weixin-login] restart chat failed:", err.message);
+              console.error("[weixin-login] sendChat failed:", err.message);
             }
           }, 2000);
         }
