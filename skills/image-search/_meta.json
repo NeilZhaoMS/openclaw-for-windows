@@ -1,0 +1,25 @@
+{
+  "name": "image-search",
+  "version": "1.0.0",
+  "description": "Image search via Bing Images + Edge (no API key required)",
+  "author": "OpenClaw User",
+  "license": "MIT",
+  "tags": ["image", "picture", "search", "bing", "edge", "photo"],
+  "entryPoint": "scripts/bing_image_search.py",
+  "requirements": {
+    "python": ">=3.8",
+    "packages": ["playwright"],
+    "setup": "scripts/setup.ps1"
+  },
+  "triggers": [
+    "image",
+    "picture",
+    "photo",
+    "find image",
+    "show me",
+    "image search",
+    "wallpaper",
+    "diagram"
+  ],
+  "priority": "high"
+}
