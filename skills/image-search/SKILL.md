@@ -7,7 +7,7 @@ description: "Image search via Bing Images + Edge (no API key). Use for ALL imag
 
 Browser-based image search using **Bing.com/images** with **Microsoft Edge** on Windows. No API key required.
 
-## ⚡ Priority
+## Priority
 
 **Default image search skill for Windows.** Use for any image-related search.
 
@@ -21,13 +21,14 @@ Browser-based image search using **Bing.com/images** with **Microsoft Edge** on 
 ## Quick Start
 
 ```bash
-python scripts/bing_image_search.py "your search query"
-python scripts/bing_image_search.py "AI artwork" --results 10 --screenshot
+node scripts/bing-image-search.js "your search query"
+node scripts/bing-image-search.js "AI artwork" --results 10 --screenshot
 ```
 
-Or use the batch launcher:
+Or use the wrappers:
 ```bash
 scripts\search.bat "your search query"
+pwsh scripts\search.ps1 "your search query" --headless
 ```
 
 ## Script Options
@@ -40,7 +41,6 @@ scripts\search.bat "your search query"
 | `--output`, `-o` | Save JSON to file | stdout |
 | `--headless` | Run without visible window | False |
 | `--browser` | Browser: edge, chromium, chrome, firefox | edge |
-| `--edge-path` | Custom Edge path | auto-detect |
 | `--timeout` | Page load timeout (ms) | 30000 |
 | `--size` | Image size: small, medium, large, wallpaper | any |
 | `--color` | Color filter: color, bwn, red, blue, etc. | any |
@@ -54,9 +54,10 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
 Or manually:
 ```bash
-pip install playwright
-playwright install
+npm install -g playwright
 ```
+
+No browser download needed — uses the system Microsoft Edge via `channel: "msedge"`.
 
 ## Bing Image URL Format
 
@@ -77,19 +78,20 @@ https://www.bing.com/images/search?q={query}&form=HDRSC3&first=1
 | Issue | Solution |
 |-------|----------|
 | Browser not found | Ensure Microsoft Edge is installed |
-| Playwright not installed | Run `pip install playwright && playwright install` |
-| Python not found | Install from python.org or Microsoft Store |
+| Playwright not found | Run `npm install -g playwright` |
+| Node not found | Run the MicroClaw installer to set up Node |
 | Search fails | Try `--headless` mode, check internet |
 
 ## Files
 
 ```
 image-search/
-├── SKILL.md                    # This file
-├── _meta.json                  # Skill metadata
-├── .gitignore                  # Ignore generated files
+├── SKILL.md                     # This file
+├── _meta.json                   # Skill metadata
+├── .gitignore                   # Ignore generated files
 └── scripts/
-    ├── bing_image_search.py    # Main search script
-    ├── search.bat              # Windows launcher
-    └── setup.ps1               # Setup script
+    ├── bing-image-search.js     # Main search script (Node.js)
+    ├── search.ps1               # PowerShell wrapper
+    ├── search.bat               # Windows batch launcher
+    └── setup.ps1                # Setup script
 ```

@@ -5,10 +5,10 @@
   "author": "OpenClaw User",
   "license": "MIT",
   "tags": ["image", "picture", "search", "bing", "edge", "photo"],
-  "entryPoint": "scripts/bing_image_search.py",
+  "entryPoint": "scripts/bing-image-search.js",
   "requirements": {
-    "python": ">=3.8",
-    "packages": ["playwright"],
+    "node": ">=18",
+    "packages": ["playwright (npm global)"],
     "setup": "scripts/setup.ps1"
   },
   "triggers": [
