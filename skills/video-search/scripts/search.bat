@@ -9,4 +9,4 @@ if "%~1"=="" (
 )
 
 cd /d "%~dp0"
-python bing_video_search.py %*
+powershell -ExecutionPolicy Bypass -File search.ps1 %*

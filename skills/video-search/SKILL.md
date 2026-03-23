@@ -1,13 +1,13 @@
 ---
 name: video-search
-description: Video search via Bing Videos + Edge (no API key). Use for ALL video search queries. Triggers on: watch, video, youtube, tutorial, see video, find video, etc. Default: Bing.com/videos + Microsoft Edge.
+description: "Video search via Bing Videos + Edge (no API key). Use for ALL video search queries. Triggers on: watch, video, youtube, tutorial, see video, find video, etc. Default: Bing.com/videos + Microsoft Edge."
 ---
 
 # Video Search Skill (Bing Videos + Edge)
 
 Browser-based video search using **Bing.com/videos** with **Microsoft Edge** on Windows. No API key required.
 
-## ⚡ Priority
+## Priority
 
 **Default video search skill for Windows.** Use for any video-related search.
 
@@ -21,13 +21,14 @@ Browser-based video search using **Bing.com/videos** with **Microsoft Edge** on 
 ## Quick Start
 
 ```bash
-python scripts/bing_video_search.py "your search query"
-python scripts/bing_video_search.py "AI tutorial" --results 10 --screenshot
+node scripts/bing-video-search.js "your search query"
+node scripts/bing-video-search.js "AI tutorial" --results 10 --screenshot
 ```
 
-Or use the batch launcher:
+Or use the wrappers:
 ```bash
 scripts\search.bat "your search query"
+pwsh scripts\search.ps1 "your search query" --headless
 ```
 
 ## Script Options
@@ -40,7 +41,6 @@ scripts\search.bat "your search query"
 | `--output`, `-o` | Save JSON to file | stdout |
 | `--headless` | Run without visible window | False |
 | `--browser` | Browser: edge, chromium, chrome, firefox | edge |
-| `--edge-path` | Custom Edge path | auto-detect |
 | `--timeout` | Page load timeout (ms) | 30000 |
 | `--duration` | Video duration: short, medium, long | any |
 | `--quality` | Quality: HD, SD, 4K | any |
@@ -53,9 +53,10 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
 Or manually:
 ```bash
-pip install playwright
-playwright install
+npm install -g playwright
 ```
+
+No browser download needed — uses the system Microsoft Edge via `channel: "msedge"`.
 
 ## Bing Video URL Format
 
@@ -76,19 +77,20 @@ https://www.bing.com/videos/search?q={query}&FORM=HDRSC4
 | Issue | Solution |
 |-------|----------|
 | Browser not found | Ensure Microsoft Edge is installed |
-| Playwright not installed | Run `pip install playwright && playwright install` |
-| Python not found | Install from python.org or Microsoft Store |
+| Playwright not found | Run `npm install -g playwright` |
+| Node not found | Run the MicroClaw installer to set up Node |
 | Search fails | Try `--headless` mode, check internet |
 
 ## Files
 
 ```
 video-search/
-├── SKILL.md                    # This file
-├── _meta.json                  # Skill metadata
-├── .gitignore                  # Ignore generated files
+├── SKILL.md                     # This file
+├── _meta.json                   # Skill metadata
+├── .gitignore                   # Ignore generated files
 └── scripts/
-    ├── bing_video_search.py    # Main search script
-    ├── search.bat              # Windows launcher
-    └── setup.ps1               # Setup script
+    ├── bing-video-search.js     # Main search script (Node.js)
+    ├── search.ps1               # PowerShell wrapper
+    ├── search.bat               # Windows batch launcher
+    └── setup.ps1                # Setup script
 ```

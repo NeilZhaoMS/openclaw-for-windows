@@ -5,10 +5,10 @@
   "author": "OpenClaw User",
   "license": "MIT",
   "tags": ["search", "bing", "edge", "browser"],
-  "entryPoint": "scripts/bing_search.py",
+  "entryPoint": "scripts/bing-search.js",
   "requirements": {
-    "python": ">=3.8",
-    "packages": ["playwright"],
+    "node": ">=18",
+    "packages": ["playwright (npm global)"],
     "setup": "scripts/setup.ps1"
   },
   "triggers": [
