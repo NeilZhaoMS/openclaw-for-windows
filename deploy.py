@@ -6,6 +6,7 @@ Multi-page wizard: Welcome → Config → Install → Complete.
 Progress bar + file-level status display during installation.
 """
 
+import concurrent.futures
 import os
 import shutil
 import subprocess
@@ -438,11 +439,11 @@ class DeployerApp(tk.Tk):
         weixin_row = tk.Frame(options_group, bg=PAGE_BG)
         weixin_row.pack(fill="x", padx=12, pady=(6, 2))
 
-        tk.Label(weixin_row, text="微信插件：", bg=PAGE_BG, fg=TEXT_COLOR, font=self._font_body, width=14, anchor="w").pack(side="left")
+        tk.Label(weixin_row, text="消息插件：", bg=PAGE_BG, fg=TEXT_COLOR, font=self._font_body, width=14, anchor="w").pack(side="left")
 
         self._weixin_plugin_check = ttk.Checkbutton(
             weixin_row,
-            text="安装微信消息通道插件 (openclaw-weixin)",
+            text="安装消息通道插件",
             variable=self._weixin_plugin_var,
             style="Wizard.TCheckbutton",
         )
@@ -450,7 +451,7 @@ class DeployerApp(tk.Tk):
 
         self._weixin_plugin_status = tk.Label(
             options_group,
-            text="安装后可通过微信接收和发送 OpenClaw 消息。",
+            text="安装后可通过消息通道接收和发送 OpenClaw 消息。",
             font=self._font_small,
             bg=PAGE_BG,
             fg=MUTED_TEXT,
@@ -600,6 +601,8 @@ class DeployerApp(tk.Tk):
     def _on_cancel_install(self):
         if self._running:
             self._running = False
+            self._btn_cancel.config(state="disabled", text="正在取消…")
+            self._set_progress(self._progress["value"], "正在取消安装，请等待当前步骤完成…")
 
     # ─────────────────────────────────────────────────────
     # Config page actions
@@ -712,35 +715,37 @@ class DeployerApp(tk.Tk):
             (15, "正在检查 Node.js...",          ws.check_node_windows),
             (30, "正在安装 Node.js...",          ws.install_node_windows),
             (40, "正在配置 npm 镜像...",         ws.setup_npm_mirror),
-            (55, "正在安装 MicroClaw...",        ws.install_openclaw_windows),
-            (60, "正在优化启动缓存...",          ws.warmup_compile_cache),
-            (65, "正在更新系统 PATH...",         ws.add_to_path),
-            (75, "正在写入配置...",              ws.write_config),
+            (50, "正在添加 Defender 排除项...",  ws.ensure_defender_exclusions),
         ]
 
-        # Conditionally add Sandboxie installation steps (before shortcut creation)
+        # ── Parallel group: openclaw + desktop + permissions + sandboxie ──
+        # These have no dependencies on each other and can run concurrently.
+        parallel_tasks: list[tuple[str, callable]] = []
+        parallel_tasks.append(("安装 MicroClaw", ws.install_openclaw_windows))
+        parallel_tasks.append(("安装桌面客户端", ws.install_desktop_client))
         if install_sandboxie:
-            steps.extend([
-                (78, "正在安装 Sandboxie-Plus...", ws.install_sandboxie),
-                (84, "正在配置沙箱环境...",        ws.configure_sandboxie_for_microclaw),
-            ])
+            parallel_tasks.append(("安装 Sandboxie-Plus", ws.install_sandboxie))
 
-        steps.extend([
-            (85, "正在安装桌面客户端...",        ws.install_desktop_client),
-            (88, "正在安装权限管理工具...",      ws.install_permissions_manager),
-            (90, "正在创建桌面快捷方式...",      ws.create_desktop_shortcut),
-            (92, "正在创建权限管理快捷方式...",  ws.create_permissions_shortcut),
-        ])
-
-        # Conditionally add Weixin plugin installation step
+        # ── After openclaw: warmup, PATH, config, plugin ──
+        post_openclaw_steps = [
+            (70, "正在优化启动缓存...",          ws.warmup_compile_cache),
+            (75, "正在更新系统 PATH...",         ws.add_to_path),
+            (80, "正在写入配置...",              ws.write_config),
+        ]
         if install_weixin_plugin:
-            steps.append(
-                (95, "正在安装微信插件...",       ws.install_weixin_plugin),
-            )
+            post_openclaw_steps.append(
+                (85, "正在安装插件...",           ws.install_weixin_plugin))
 
-        steps.append(
+        # ── Final steps (after everything) ──
+        final_steps = []
+        if install_sandboxie:
+            final_steps.append((88, "正在配置沙箱环境...", ws.configure_sandboxie_for_microclaw))
+        final_steps.append((90, "正在安装权限管理工具...", ws.install_permissions_manager))
+        final_steps.extend([
+            (92, "正在创建桌面快捷方式...",      ws.create_desktop_shortcut),
+            (94, "正在创建权限管理快捷方式...",  ws.create_permissions_shortcut),
             (97, "正在验证安装结果...",          self._verify),
-        )
+        ])
 
         # Pre-flight
         try:
@@ -758,6 +763,7 @@ class DeployerApp(tk.Tk):
             pass
 
         node_ok = False
+        openclaw_skipped = False
         for pct, label, fn in steps:
             if not self._running:
                 self._set_progress(pct, "安装已取消。")
@@ -770,13 +776,6 @@ class DeployerApp(tk.Tk):
             # Skip node install if already present
             if fn == ws.install_node_windows and node_ok:
                 continue
-            # Skip openclaw install if already present
-            if fn == ws.install_openclaw_windows:
-                try:
-                    if ws.check_openclaw_windows():
-                        continue
-                except Exception:
-                    pass
 
             try:
                 result = fn()
@@ -785,21 +784,95 @@ class DeployerApp(tk.Tk):
                     continue
 
                 if not result and fn not in (ws.check_node_windows, ws.run_onboard,
-                                              ws.install_sandboxie,
-                                              ws.configure_sandboxie_for_microclaw,
-                                              ws.install_weixin_plugin):
+                                              ws.ensure_defender_exclusions):
                     self._finish_fail(label.replace("...", "") + "失败。")
                     self._running = False
                     return
             except Exception as e:
                 log.error(f"{label} exception: {e}")
                 if fn not in (ws.check_node_windows, ws.run_onboard,
-                              ws.install_sandboxie,
-                              ws.configure_sandboxie_for_microclaw,
-                              ws.install_weixin_plugin):
+                              ws.ensure_defender_exclusions):
                     self._finish_fail(label.replace("...", "") + "失败。")
                     self._running = False
                     return
+
+        # ── Run parallel tasks: openclaw + desktop + permissions + sandboxie ──
+        if not self._running:
+            self._set_progress(55, "安装已取消。")
+            self.after(0, lambda: self._finish_fail("安装已取消。"))
+            self._running = False
+            return
+
+        # Check if openclaw already installed — if so, skip it in parallel
+        try:
+            openclaw_skipped = ws.check_openclaw_windows()
+        except Exception:
+            openclaw_skipped = False
+        actual_parallel = [(n, f) for n, f in parallel_tasks
+                           if not (openclaw_skipped and f == ws.install_openclaw_windows)]
+
+        if actual_parallel:
+            task_names = "、".join(name for name, _ in actual_parallel)
+            self._set_progress(55, f"正在并行安装: {task_names}…")
+
+            def _run_task(name_fn):
+                name, fn = name_fn
+                try:
+                    return name, fn(), None
+                except Exception as exc:
+                    return name, False, exc
+
+            openclaw_ok = openclaw_skipped
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(actual_parallel)) as pool:
+                futures = {pool.submit(_run_task, t): t for t in actual_parallel}
+                for future in concurrent.futures.as_completed(futures):
+                    name, ok, exc = future.result()
+                    if exc:
+                        log.error(f"  {name} exception: {exc}")
+                    elif not ok:
+                        log.warn(f"  {name} 返回失败（非致命）")
+                    if name == "安装 MicroClaw" and ok and not exc:
+                        openclaw_ok = True
+
+            # If openclaw failed, abort — downstream steps depend on it
+            if not openclaw_ok:
+                self._finish_fail("MicroClaw 安装失败。")
+                self._running = False
+                return
+
+        # ── Post-openclaw sequential steps: warmup, PATH, config, plugin ──
+        for pct, label, fn in post_openclaw_steps:
+            if not self._running:
+                self._set_progress(pct, "安装已取消。")
+                self.after(0, lambda: self._finish_fail("安装已取消。"))
+                self._running = False
+                return
+
+            self._set_progress(pct, label)
+            try:
+                result = fn()
+                if not result and fn not in (ws.warmup_compile_cache,
+                                              ws.ensure_defender_exclusions,
+                                              ws.install_weixin_plugin):
+                    self._finish_fail(label.replace("...", "") + "失败。")
+                    self._running = False
+                    return
+            except Exception as e:
+                log.error(f"{label} exception: {e}")
+
+        # ── Final sequential steps ──
+        for pct, label, fn in final_steps:
+            if not self._running:
+                self._set_progress(pct, "安装已取消。")
+                self.after(0, lambda: self._finish_fail("安装已取消。"))
+                self._running = False
+                return
+
+            self._set_progress(pct, label)
+            try:
+                fn()
+            except Exception as e:
+                log.error(f"{label} exception: {e}")
 
         self._running = False
         self._finish_ok()

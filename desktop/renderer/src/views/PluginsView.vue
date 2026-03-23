@@ -383,15 +383,15 @@ function goToWeixinChat() {
 }
 
 .terminal-output {
-  padding: 12px 16px;
+  padding: 8px 12px;
   margin: 0;
   font-family: "Cascadia Code", "Consolas", "Courier New", monospace;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 9px;
+  line-height: 1.2;
   color: #e0e0e0;
   white-space: pre;
   overflow: auto;
-  max-height: 360px;
+  max-height: 480px;
   min-height: 120px;
 }
 

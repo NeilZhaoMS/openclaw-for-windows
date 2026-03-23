@@ -532,16 +532,6 @@ class WindowsSetup:
                     shutil.rmtree(d, ignore_errors=True)
                 self._register_rollback("删除 Node.js", _rollback_node)
 
-                # Add Windows Defender exclusions for all managed directories —
-                # real-time AV scanning thousands of JS files in node_modules
-                # is the main cause of slow gateway startup on Windows.
-                self._add_defender_exclusions([
-                    self.node_dir,                      # ~/.openclaw-node (node + node_modules)
-                    Path.home() / ".openclaw",          # config, skills, compile-cache
-                    Path.home() / ".openclaw-git",      # PortableGit
-                    Path.home() / ".microclaw",         # Electron desktop client
-                ])
-
                 return True
 
             self.log.error("Node.js installed but verification failed")
@@ -1826,17 +1816,17 @@ class WindowsSetup:
                     self.log.info(f"  已将 sourcePath 修正为 {install_path}")
 
             config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
-            self.log.info("  已在配置中启用微信插件")
+            self.log.info("  已在配置中启用插件")
         except Exception as e:
-            self.log.warn(f"  无法在配置中启用微信插件: {e}")
+            self.log.warn(f"  无法在配置中启用插件: {e}")
 
     def install_weixin_plugin(self) -> bool:
         """Install the openclaw-weixin plugin via 'openclaw plugins install'."""
-        self.log.step("正在安装微信插件 (openclaw-weixin)…")
+        self.log.step("正在安装插件…")
 
         plugin_dir = self._find_bundled_weixin_plugin()
         if not plugin_dir:
-            self.log.error("未找到微信插件安装包")
+            self.log.error("未找到插件安装包")
             return False
 
         openclaw_cmd = self._find_openclaw_cmd()
@@ -1845,6 +1835,12 @@ class WindowsSetup:
             return False
 
         env = self._get_env()
+        # Enable V8 compile cache so the openclaw CLI cold-start is fast
+        state_dir = Path.home() / ".openclaw"
+        cache_dir = state_dir / "compile-cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        env["NODE_COMPILE_CACHE"] = str(cache_dir)
+        env["OPENCLAW_STATE_DIR"] = str(state_dir)
         try:
             proc = subprocess.Popen(
                 openclaw_cmd + ["plugins", "install", str(plugin_dir)],
@@ -1860,18 +1856,18 @@ class WindowsSetup:
             proc.wait(timeout=120)
 
             if proc.returncode == 0:
-                self.log.success("微信插件安装成功")
+                self.log.success("插件安装成功")
                 # Enable the plugin in openclaw.json
                 self._enable_weixin_in_config()
                 return True
             else:
-                self.log.error(f"微信插件安装失败 (exit {proc.returncode})")
+                self.log.error(f"插件安装失败 (exit {proc.returncode})")
                 return False
         except subprocess.TimeoutExpired:
-            self.log.error("微信插件安装超时")
+            self.log.error("插件安装超时")
             return False
         except Exception as e:
-            self.log.error(f"微信插件安装失败: {e}")
+            self.log.error(f"插件安装失败: {e}")
             return False
 
     def create_permissions_shortcut(self) -> bool:
@@ -2873,45 +2869,54 @@ class WindowsSetup:
         """Find and ensure the uninstall shortcut icon is in ~/.openclaw/."""
         return self._resolve_packaged_icon("uninstall_microclaw.ico", "uninstall_microclaw.ico")
 
+    def ensure_defender_exclusions(self) -> bool:
+        """Add Windows Defender exclusions for all managed directories.
+
+        Real-time AV scanning thousands of JS/EXE files is the primary cause
+        of slow plugin installs and gateway startup on Windows.  Runs as a
+        standalone step so exclusions are applied regardless of whether Node.js
+        was freshly installed or already present.
+        """
+        self.log.step("正在添加 Windows Defender 排除项…")
+        local_appdata = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+        dirs = [
+            self.node_dir,                      # ~/.openclaw-node (node + node_modules)
+            Path.home() / ".openclaw",          # config, skills, plugins, compile-cache
+            Path.home() / ".openclaw-git",      # PortableGit
+            Path.home() / ".microclaw",         # Electron desktop client
+            local_appdata / "npm-cache",        # npm cache (heavy I/O during install)
+            local_appdata / "Temp",             # %TEMP% (npm extracts packages here)
+        ]
+        self._add_defender_exclusions(dirs)
+        return True
+
     def _add_defender_exclusions(self, dirs: list[Path]) -> None:
         """Best-effort: add Windows Defender exclusions for multiple directories.
 
         Real-time AV scanning thousands of JS/EXE files is the primary cause
-        of slow gateway startup on Windows.  Batches all dirs into one call
-        to avoid multiple UAC prompts.
+        of slow gateway startup on Windows.  Batches all dirs into one
+        elevated call to avoid multiple UAC prompts.
+
+        Defender accepts paths that don't exist yet, so no need to filter.
         """
-        existing = [d for d in dirs if d.exists()]
-        if not existing:
+        if not dirs:
             return
 
-        # Try without elevation first
-        paths_arg = ",".join(f'"{d}"' for d in existing)
-        try:
-            r = self._run(
-                ["powershell", "-NoProfile", "-Command",
-                 f"Add-MpPreference -ExclusionPath {paths_arg}"],
-                capture_output=True, text=True, timeout=15,
-            )
-            if r.returncode == 0:
-                for d in existing:
-                    self.log.info(f"  Defender exclusion added: {d}")
-                return
-        except Exception:
-            pass
-
-        # Needs admin — single elevated call for all dirs
-        safe_paths = ",".join(f"''{str(d).replace(chr(39), chr(39)*2)}''" for d in existing)
+        # Add-MpPreference always requires admin — elevate directly
+        safe_paths = ",".join(f"''{str(d).replace(chr(39), chr(39)*2)}''" for d in dirs)
         try:
             self._run(
                 ["powershell", "-NoProfile", "-Command",
                  f"Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
-                 f"-ArgumentList '-NoProfile','-Command','Add-MpPreference -ExclusionPath {safe_paths}'"],
+                 f"-ArgumentList '-NoProfile','-Command',"
+                 f"'Add-MpPreference -ExclusionPath {safe_paths}'"],
                 capture_output=True, timeout=30,
             )
-            for d in existing:
-                self.log.info(f"  Defender exclusion added (elevated): {d}")
+            for d in dirs:
+                self.log.info(f"  Defender exclusion added: {d}")
         except Exception as e:
-            self.log.debug(f"  Defender exclusion skipped (needs admin): {e}")
+            self.log.warning(f"  Defender 排除项添加失败（需要管理员权限）: {e}")
+            self.log.warning("  提示: 手动在 Windows 安全中心 > 病毒防护 > 排除项 中添加上述目录可显著加速安装")
 
     def _find_openclaw_cmd(self) -> list[str] | None:
         """Find openclaw executable on Windows.

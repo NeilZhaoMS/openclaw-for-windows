@@ -125,10 +125,10 @@
     <!-- User card + Settings -->
     <div class="sidebar-footer">
       <div class="user-card">
-        <div class="user-avatar">李</div>
+        <div class="user-avatar">龙</div>
         <div class="user-info">
           <div class="user-name">
-            李玉辰 <span class="user-badge">体验版</span>
+            微软龙虾小子 <span class="user-badge">体验版</span>
           </div>
           <div class="user-points">
             <span class="points-dot"></span>
