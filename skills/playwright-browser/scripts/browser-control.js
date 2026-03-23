@@ -7,7 +7,9 @@
  * Actions: navigate, screenshot, extract, click, fill, evaluate
  *
  * Playwright must be installed globally or in the managed node_modules:
- *   npm install -g playwright && npx playwright install chromium
+ *   npm install -g playwright
+ * On Windows, Edge is used by default. On other platforms, install Chromium:
+ *   npx playwright install chromium
  */
 "use strict";
 
@@ -22,7 +24,7 @@ let playwright;
 try {
   playwright = require("playwright");
 } catch {
-  console.error("Playwright not found. Install it: npm install -g playwright && npx playwright install chromium");
+  console.error("Playwright not found. Install it: npm install -g playwright");
   process.exit(1);
 }
 
@@ -30,6 +32,7 @@ const p = JSON.parse(paramsJson);
 
 (async () => {
   const browser = await playwright.chromium.launch({
+    channel: p.channel || (process.platform === "win32" ? "msedge" : undefined),
     headless: p.headless !== false,
   });
   const page = await browser.newPage();

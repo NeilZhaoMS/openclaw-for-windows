@@ -1,0 +1,24 @@
+{
+  "name": "web-search",
+  "version": "1.0.0",
+  "description": "Web search via Bing + Microsoft Edge (no API key required)",
+  "author": "OpenClaw User",
+  "license": "MIT",
+  "tags": ["search", "bing", "edge", "browser"],
+  "entryPoint": "scripts/bing_search.py",
+  "requirements": {
+    "python": ">=3.8",
+    "packages": ["playwright"],
+    "setup": "scripts/setup.ps1"
+  },
+  "triggers": [
+    "search",
+    "look up",
+    "find online",
+    "web search",
+    "research",
+    "bing",
+    "google"
+  ],
+  "priority": "high"
+}

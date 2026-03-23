@@ -3,7 +3,8 @@
     Browser control via Playwright.
 .DESCRIPTION
     Forwards to browser-control.js which uses Playwright for browser automation.
-    Playwright must be installed: npm install -g playwright && npx playwright install chromium
+    Playwright must be installed: npm install -g playwright
+    Uses Microsoft Edge by default on Windows (no browser download needed).
 .PARAMETER Action
     The action to perform: navigate, screenshot, extract, click, fill, evaluate
 .PARAMETER Params

@@ -1,11 +1,12 @@
 ---
-name: microsoft-browser-control
-description: Control a local browser via Playwright for web automation, testing, scraping, and interaction. Use when the user asks to open a webpage, fill a form, click buttons, take screenshots, extract page content, run UI tests, or automate browser workflows. Triggers on phrases like "open this URL", "take a screenshot", "fill in the form", "click the button", "scrape the page", "check this website", "navigate to", "browser automation".
+name: playwright-browser
+description: Control a local browser via Playwright for web automation, testing, scraping, and interaction. Uses Microsoft Edge by default on Windows. Use when the user asks to open a webpage, fill a form, click buttons, take screenshots, extract page content, run UI tests, or automate browser workflows. Triggers on phrases like "open this URL", "take a screenshot", "fill in the form", "click the button", "scrape the page", "check this website", "navigate to", "browser automation".
 ---
 
-# Microsoft Browser Control
+# Playwright Browser Control
 
 Automate and interact with local browser instances via Playwright.
+Uses **Microsoft Edge** by default on Windows (falls back to Chromium on other platforms).
 
 Supports headed (visible) and headless modes for web automation, UI testing, content extraction, form filling, and screenshot capture.
 
@@ -15,9 +16,12 @@ This skill requires **Playwright** to be installed locally. It does NOT ship wit
 
 ### Setup Steps
 
-1. **Install Playwright**
+1. **Install Playwright** (Edge is used by default on Windows — no browser download needed)
    ```bash
    npm install -g playwright
+   ```
+   On non-Windows platforms, also install Chromium:
+   ```bash
    npx playwright install chromium
    ```
 
@@ -31,7 +35,7 @@ This skill requires **Playwright** to be installed locally. It does NOT ship wit
 | Symptom | Fix |
 |---------|-----|
 | `playwright: command not found` | Run `npm install -g playwright` |
-| Browser binaries not found | Run `npx playwright install chromium` |
+| Browser launch fails (non-Windows) | Run `npx playwright install chromium` |
 | Timeout on page load | Check network connectivity or increase timeout |
 | Page blocked by CORS/CSP | Use headed mode for sites requiring interaction |
 
