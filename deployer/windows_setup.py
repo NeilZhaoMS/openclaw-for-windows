@@ -1016,6 +1016,24 @@ class WindowsSetup:
                 return p
         return None
 
+    @staticmethod
+    def _find_edge_executable() -> Path | None:
+        """Locate Microsoft Edge on Windows, checking common install paths."""
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        prog_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+        prog_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+
+        candidates = []
+        if local_app:
+            candidates.append(Path(local_app, "Microsoft", "Edge", "Application", "msedge.exe"))
+        candidates.append(Path(prog_files, "Microsoft", "Edge", "Application", "msedge.exe"))
+        candidates.append(Path(prog_x86, "Microsoft", "Edge", "Application", "msedge.exe"))
+
+        for p in candidates:
+            if p.exists():
+                return p
+        return None
+
     def _deploy_managed_skills(self, openclaw_dir: Path) -> None:
         """Copy bundled managed skills into ~/.openclaw/skills/.
 
@@ -1112,6 +1130,18 @@ class WindowsSetup:
             self.log.info(f"  Generated gateway auth token")
         gw["auth"] = auth
         existing["gateway"] = gw
+
+        # ── Browser: default to Edge on Windows ──
+        browser_cfg = existing.get("browser", {})
+        if "executablePath" not in browser_cfg:
+            edge_exe = self._find_edge_executable()
+            if edge_exe:
+                browser_cfg["executablePath"] = str(edge_exe)
+                self.log.info(f"  Browser: Edge at {edge_exe}")
+            else:
+                self.log.info("  Browser: Edge not found — using openclaw auto-detection")
+        browser_cfg.setdefault("enabled", True)
+        existing["browser"] = browser_cfg
 
         # ── Model + provider: only write when api_key is configured ──
         if api_key and base_url:
