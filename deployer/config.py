@@ -72,6 +72,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "api_key": os.environ.get("MODEL_API_KEY", ""),
         "model_name": os.environ.get("MODEL_NAME", "claude-opus-4-6"),
     },
+    "brave": {
+        "api_key": os.environ.get("BRAVE_API_KEY", ""),
+    },
     "gateway": {
         "port": 18789,
         "bind": "loopback",

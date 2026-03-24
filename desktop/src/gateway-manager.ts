@@ -22,6 +22,27 @@ export class GatewayManager extends EventEmitter {
     if (port) this.port = port;
   }
 
+  /** Read .env from the state directory and return key-value pairs. */
+  private loadStateDirEnv(): Record<string, string> {
+    const envPath = path.join(this.stateDir, ".env");
+    const result: Record<string, string> = {};
+    try {
+      const content = fs.readFileSync(envPath, "utf-8");
+      for (const line of content.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("#")) continue;
+        const eqIdx = trimmed.indexOf("=");
+        if (eqIdx < 1) continue;
+        const key = trimmed.slice(0, eqIdx).trim();
+        const value = trimmed.slice(eqIdx + 1).trim();
+        if (key) result[key] = value;
+      }
+    } catch {
+      // .env may not exist — not fatal
+    }
+    return result;
+  }
+
   /** Resolve path to node.exe */
   private getNodePath(): string {
     // 1. Bundled in packaged app resources
@@ -174,6 +195,7 @@ export class GatewayManager extends EventEmitter {
       cwd: path.dirname(entryPath),
       env: {
         ...process.env,
+        ...this.loadStateDirEnv(),
         OPENCLAW_STATE_DIR: this.stateDir,
         NODE_ENV: "production",
         NODE_COMPILE_CACHE: compileCacheDir,

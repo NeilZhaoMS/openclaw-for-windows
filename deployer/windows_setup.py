@@ -449,6 +449,13 @@ class WindowsSetup:
             if ver and self._version_ok(ver):
                 self.log.info(f"Node.js (managed) found: {ver}")
                 self._node_bin = managed_node.parent
+                # Verify npm is also available — a partial install (e.g. after
+                # uninstall + reinstall with AV interference) may leave node.exe
+                # but no npm.  _get_npm_path will auto-regenerate the shim if
+                # the npm module exists but npm.cmd is missing.
+                if not self._get_npm_path():
+                    self.log.warn("Node.js found but npm is missing — will reinstall")
+                    return False
                 return True
             elif ver:
                 self.log.info(f"Managed Node.js {ver} is outdated (need ≥22.16.0), will reinstall")
@@ -1202,6 +1209,17 @@ class WindowsSetup:
             if invalid and not providers:
                 existing.pop("models", None)
 
+        # ── Brave Search API ──
+        brave_api_key = self.cfg.get("brave.api_key", "")
+        if brave_api_key:
+            tools = existing.setdefault("tools", {})
+            web = tools.setdefault("web", {})
+            web["search"] = {
+                "provider": "brave",
+                "apiKey": "${BRAVE_API_KEY}",
+            }
+            self.log.info("  Brave Search API configured")
+
         # ── Skill whitelist ──
         # Only applied when skills.enable is true in deployer config.
         if self.cfg.get("skills.enable", False):
@@ -1283,12 +1301,18 @@ class WindowsSetup:
         # Must run AFTER deploying managed skills so the snapshot includes them.
         self._generate_skill_snapshot(openclaw_dir)
 
-        # ── .env file (secrets) — only write if api_key is set ──
+        # ── .env file (secrets) — write API keys ──
         env_path = openclaw_dir / ".env"
+        brave_api_key = self.cfg.get("brave.api_key", "")
+        env_lines = []
         if api_key:
+            env_lines.append(f"OPENCLAW_MODEL_API_KEY={api_key}")
+        if brave_api_key:
+            env_lines.append(f"BRAVE_API_KEY={brave_api_key}")
+        if env_lines:
             try:
                 env_path.write_text(
-                    f"OPENCLAW_MODEL_API_KEY={api_key}\n",
+                    "\n".join(env_lines) + "\n",
                     encoding="utf-8",
                 )
                 self.log.success(f"Environment written to {env_path}")
@@ -2716,8 +2740,19 @@ class WindowsSetup:
                 self.log.info(f"  正在删除 {count} 个文件…")
             except Exception:
                 pass
-            shutil.rmtree(node_dir, ignore_errors=True)
-            self.log.info(f"  已删除 {node_dir}")
+            # Retry rmtree — Windows may still hold file handles briefly
+            # after taskkill returns (especially for node.exe).
+            for attempt in range(3):
+                shutil.rmtree(node_dir, ignore_errors=True)
+                if not node_dir.exists():
+                    break
+                remaining = [p.name for p in node_dir.iterdir()]
+                self.log.info(f"  删除重试 {attempt + 1}/3，残留文件: {remaining}")
+                time.sleep(2)
+            if node_dir.exists():
+                self.log.warn(f"  {node_dir} 未完全删除，残留文件将在下次安装时覆盖")
+            else:
+                self.log.info(f"  已删除 {node_dir}")
         else:
             self.log.info(f"  {node_dir} 不存在，跳过")
 
@@ -3012,18 +3047,44 @@ class WindowsSetup:
 
     def _get_npm_path(self) -> str | None:
         """Find npm executable (prefer .cmd to avoid PS1 execution policy issues)."""
-        if self._node_bin:
-            npm = self._node_bin / "npm.cmd"
-            if npm.exists():
-                return str(npm)
-            npm = self._node_bin / "npm"
-            if npm.exists():
-                return str(npm)
-        # Prefer .cmd over .ps1 — .ps1 fails when ExecutionPolicy is Restricted
+        # 1. Check managed node dir directly
+        for search_dir in filter(None, [self._node_bin, self.node_dir]):
+            for name in ("npm.cmd", "npm.exe", "npm"):
+                p = search_dir / name
+                if p.exists():
+                    return str(p)
+
+        # 2. Search using our modified PATH (includes managed node dir)
+        env = self._get_env()
+        modified_path = env.get("PATH", "")
         for ext in (".cmd", ".exe", ""):
-            found = shutil.which(f"npm{ext}")
+            found = shutil.which(f"npm{ext}", path=modified_path)
             if found:
                 return found
+
+        # 3. Fallback: npm.cmd is missing but the module exists — regenerate shim
+        #    Node ships npm as a bundled module; sometimes only node.exe survives
+        #    a partial extraction or upgrade, leaving npm.cmd absent.
+        for search_dir in filter(None, [self._node_bin, self.node_dir]):
+            npm_cli = search_dir / "node_modules" / "npm" / "bin" / "npm-cli.js"
+            node_exe = search_dir / "node.exe"
+            if npm_cli.exists() and node_exe.exists():
+                shim = search_dir / "npm.cmd"
+                try:
+                    shim.write_text(
+                        '@ECHO off\r\n'
+                        'SETLOCAL\r\n'
+                        'SET "NODE_EXE=%~dp0\\node.exe"\r\n'
+                        'SET "NPM_CLI_JS=%~dp0\\node_modules\\npm\\bin\\npm-cli.js"\r\n'
+                        '"%NODE_EXE%" "%NPM_CLI_JS%" %*\r\n',
+                        encoding="utf-8",
+                    )
+                    self.log.info(f"Regenerated missing npm.cmd shim at {shim}")
+                    return str(shim)
+                except Exception as e:
+                    self.log.warn(f"Failed to regenerate npm.cmd: {e}")
+
+        # 4. System PATH (unmodified)
         return shutil.which("npm")
 
     def _get_node_version(self, node_path: str) -> str | None:

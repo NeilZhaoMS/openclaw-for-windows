@@ -92,15 +92,73 @@ export const useChatStore = defineStore("chat", () => {
 
   // ── Helpers ──
 
+  /** Check if a message is a gateway system message (restart confirmations, doctor prompts). */
+  function isGatewaySystemMessage(msg: unknown): boolean {
+    const text = extractText(msg);
+    if (!text) return false;
+    return /^System:/m.test(text) &&
+      /(gateway[.\s]restart|openclaw doctor|Gateway restart)/i.test(text);
+  }
+
+  /**
+   * Strip System: lines (gateway restart confirmations, doctor prompts) that
+   * were injected into a user message by the gateway.  Returns the cleaned
+   * text, or null if nothing remains after stripping.
+   */
+  function stripSystemLines(msg: unknown): unknown {
+    const m = msg as Record<string, unknown>;
+    const text = extractText(msg);
+    if (!text) return msg;
+    if (!/^System:/m.test(text) ||
+        !/(gateway[.\s]restart|openclaw doctor|Gateway restart)/i.test(text)) {
+      return msg;
+    }
+    const cleaned = text
+      .split(/\r?\n/)
+      .filter((line) => !(/^System:/.test(line) &&
+        /(gateway[.\s]restart|openclaw doctor|Gateway restart)/i.test(line)))
+      .join("\n")
+      .trim();
+    if (!cleaned) return null; // entire message was system lines
+    // Return a shallow copy with updated content
+    if (typeof m.content === "string") {
+      return { ...m, content: cleaned };
+    }
+    return { ...m, content: [{ type: "text", text: cleaned }] };
+  }
+
   function extractText(message: unknown): string | null {
     const m = message as Record<string, unknown>;
     if (typeof m.content === "string") return m.content;
     if (typeof m.text === "string") return m.text;
     if (Array.isArray(m.content)) {
-      return (m.content as Array<Record<string, unknown>>)
-        .filter((p) => p.type === "text" && typeof p.text === "string")
-        .map((p) => p.text as string)
-        .join("");
+      const parts: string[] = [];
+      for (const block of m.content as Array<Record<string, unknown>>) {
+        if (block.type === "text" && typeof block.text === "string") {
+          parts.push(block.text);
+        } else if (block.type === "tool_use") {
+          const name = typeof block.name === "string" ? block.name : "tool";
+          let inputStr = "";
+          if (block.input && typeof block.input === "object") {
+            try {
+              inputStr = JSON.stringify(block.input, null, 2);
+            } catch { /* ignore */ }
+          }
+          parts.push(`🔧 **${name}**${inputStr ? `\n\`\`\`json\n${inputStr}\n\`\`\`` : ""}`);
+        } else if (block.type === "tool_result") {
+          const content = block.content;
+          if (typeof content === "string") {
+            parts.push(content);
+          } else if (Array.isArray(content)) {
+            for (const sub of content as Array<Record<string, unknown>>) {
+              if (sub.type === "text" && typeof sub.text === "string") {
+                parts.push(sub.text);
+              }
+            }
+          }
+        }
+      }
+      return parts.length > 0 ? parts.join("\n\n") : null;
     }
     return null;
   }
@@ -137,7 +195,9 @@ export const useChatStore = defineStore("chat", () => {
       // Discard stale result — a newer loadHistory() was called while we awaited
       if (seq !== _loadSeq) return;
       const raw = Array.isArray(res.messages) ? res.messages : [];
-      messages.value = raw as ChatMessage[];
+      messages.value = raw
+        .map((m) => stripSystemLines(m))
+        .filter((m): m is ChatMessage => m != null && !isGatewaySystemMessage(m));
       // Update last message preview for this session
       _updateLastPreview();
       // Only clear streaming state if we're not actively streaming
@@ -226,10 +286,11 @@ export const useChatStore = defineStore("chat", () => {
         }
       }
     } else if (payload.state === "final") {
-      const msg = payload.message as ChatMessage | undefined;
-      if (msg) {
+      const rawMsg = payload.message as ChatMessage | undefined;
+      const msg = rawMsg ? stripSystemLines(rawMsg) as ChatMessage | null : null;
+      if (msg && !isGatewaySystemMessage(msg)) {
         messages.value = [...messages.value, msg];
-      } else if (streamText.value.trim()) {
+      } else if (!msg && streamText.value.trim()) {
         messages.value = [
           ...messages.value,
           { role: "assistant", content: [{ type: "text", text: streamText.value }], timestamp: Date.now() },

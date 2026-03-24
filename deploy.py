@@ -570,7 +570,9 @@ class DeployerApp(tk.Tk):
             self._btn_next.config(text="下一步 >", command=self._on_next, state="normal" if self._license_var.get() else "disabled")
             self._btn_cancel.config(text="取消", command=self._on_cancel, state="normal")
         elif self._current_page == 1:
-            self._btn_next.config(text="安装", command=self._on_start_install, state="normal")
+            can_install = self._sandboxie_var.get() or self._sandboxie_already_installed
+            self._btn_next.config(text="安装", command=self._on_start_install,
+                                  state="normal" if can_install else "disabled")
             self._btn_cancel.config(text="取消", command=self._on_cancel, state="normal")
         elif self._current_page == 2:
             self._btn_back.config(state="disabled")
@@ -612,6 +614,12 @@ class DeployerApp(tk.Tk):
         d = filedialog.askdirectory(title="选择安装位置", initialdir=self._install_dir_var.get())
         if d:
             self._install_dir_var.set(d)
+
+    def _on_sandboxie_toggled(self):
+        """Update install button state when Sandboxie checkbox is toggled."""
+        if self._current_page == 1:
+            can_install = self._sandboxie_var.get() or self._sandboxie_already_installed
+            self._btn_next.config(state="normal" if can_install else "disabled")
 
     def _on_skill_manager(self):
         preselected = self._selected_skills if self._selected_skills is not None else get_windows_skills()
@@ -924,6 +932,7 @@ class DeployerApp(tk.Tk):
         self._running = True
 
         # Switch page 2 to uninstall mode
+        self.title("卸载 - MicroClaw")
         self._reset_progress_view("正在卸载", "正在准备卸载...", "状态详情")
 
         self._show_page(2)

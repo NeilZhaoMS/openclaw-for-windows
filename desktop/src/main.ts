@@ -126,6 +126,31 @@ function getConfigPath(): string {
   return path.join(getOpenClawStateDir(), "openclaw.json");
 }
 
+/**
+ * Read the .env file from the state directory and return key-value pairs.
+ * These are injected into the gateway process environment so that
+ * ${VAR} references in openclaw.json resolve correctly.
+ */
+function loadStateDirEnv(): Record<string, string> {
+  const envPath = path.join(getOpenClawStateDir(), ".env");
+  const result: Record<string, string> = {};
+  try {
+    const content = fs.readFileSync(envPath, "utf-8");
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx < 1) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      const value = trimmed.slice(eqIdx + 1).trim();
+      if (key) result[key] = value;
+    }
+  } catch {
+    // .env may not exist — not fatal
+  }
+  return result;
+}
+
 function readConfig(): any {
   try {
     return JSON.parse(fs.readFileSync(getConfigPath(), "utf-8"));
@@ -305,7 +330,7 @@ function resolveOpenClawEntry(): string {
 }
 
 /** Wait for gateway health check to pass */
-async function waitForGatewayReady(port: number, timeoutMs = 30000): Promise<boolean> {
+async function waitForGatewayReady(port: number, timeoutMs = 60000): Promise<boolean> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     const ok = await checkExistingGateway(port);
@@ -537,6 +562,7 @@ async function startGatewayInner(): Promise<void> {
 
   const gwEnv = {
     ...process.env,
+    ...loadStateDirEnv(),
     OPENCLAW_STATE_DIR: stateDir,
     NODE_OPTIONS: "--dns-result-order=ipv4first",
     NODE_ENV: "production",
@@ -694,6 +720,25 @@ function connectGatewayWs(): void {
       if (evt.event === "chat") {
         const payload = evt.payload as ChatEventPayload | undefined;
         if (!payload) return;
+        // Drop gateway system messages (restart confirmations, doctor prompts)
+        // so they don't appear in the chat UI.
+        if (payload.state === "final" && payload.message) {
+          const msg = payload.message as Record<string, unknown>;
+          const text = typeof msg.content === "string"
+            ? msg.content
+            : Array.isArray(msg.content)
+              ? (msg.content as Array<Record<string, unknown>>)
+                  .map((b) => (typeof b.text === "string" ? b.text : ""))
+                  .join("")
+              : "";
+          if (
+            /^System:/m.test(text) &&
+            /(gateway[.\s]restart|openclaw doctor|Gateway restart)/i.test(text)
+          ) {
+            console.log("[chat:event] suppressed gateway system message");
+            return;
+          }
+        }
         console.log(`[chat:event] state=${payload.state} sessionKey=${payload.sessionKey}`);
         mainWindow?.webContents.send("chat:event", payload);
       }
