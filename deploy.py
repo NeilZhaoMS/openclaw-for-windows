@@ -20,7 +20,6 @@ from pathlib import Path
 from deployer.config import DeployerConfig
 from deployer.logger import DeployerLogger
 from deployer.skill_catalog import get_windows_skills, get_windows_managed_skills
-from deployer.skill_manager_ui import SkillManagerDialog
 from deployer.windows_setup import WindowsSetup, DEFAULT_NODE_DIR
 
 # ═══════════════════════════════════════════════════════════════
@@ -109,8 +108,7 @@ class DeployerApp(tk.Tk):
         self.logger = DeployerLogger()
         self._running = False
         self._failed = False
-        self._selected_skills: list[str] | None = None
-        self._selected_managed_skills: list[str] | None = None
+
         self._current_page = 0
         self._completion_header_title = "完成 MicroClaw 安装向导"
         self._completion_header_desc = "安装程序已在您的电脑上完成 MicroClaw 的安装。"
@@ -380,26 +378,6 @@ class DeployerApp(tk.Tk):
             state="readonly", width=26, font=self._font_body, style="Wizard.TCombobox"
         ).pack(side="left", anchor="w")
 
-        skill_row = tk.Frame(options_group, bg=PAGE_BG)
-        skill_row.pack(fill="x", padx=12, pady=6)
-
-        tk.Label(skill_row, text="技能：", bg=PAGE_BG, fg=TEXT_COLOR, font=self._font_body, width=14, anchor="w").pack(side="left")
-
-        self._skill_btn = ttk.Button(skill_row, text="选择技能...", command=self._on_skill_manager, width=14, style="Wizard.TButton")
-        self._skill_btn.pack(side="left")
-
-        self._skill_status = tk.Label(
-            options_group,
-            text="当前使用默认 Windows 适配技能。",
-            font=self._font_small,
-            bg=PAGE_BG,
-            fg=MUTED_TEXT,
-            anchor="w",
-            justify="left",
-            wraplength=500,
-        )
-        self._skill_status.pack(fill="x", padx=(126, 12), pady=(0, 4))
-
         self._sandboxie_var = tk.BooleanVar(value=True)
         sandbox_row = tk.Frame(options_group, bg=PAGE_BG)
         sandbox_row.pack(fill="x", padx=12, pady=(6, 2))
@@ -410,6 +388,7 @@ class DeployerApp(tk.Tk):
             sandbox_row,
             text="安装 Sandboxie-Plus 并配置隔离环境",
             variable=self._sandboxie_var,
+            command=self._on_sandboxie_toggled,
             style="Wizard.TCheckbutton",
         )
         self._sandboxie_check.pack(side="left")
@@ -427,11 +406,16 @@ class DeployerApp(tk.Tk):
         self._sandboxie_status.pack(fill="x", padx=(126, 12), pady=(0, 8))
 
         from deployer.windows_setup import WindowsSetup
-        if WindowsSetup.is_sandboxie_installed():
+        self._sandboxie_already_installed = WindowsSetup.is_sandboxie_installed()
+        if self._sandboxie_already_installed:
             self._sandboxie_var.set(True)
             self._sandboxie_status.config(
                 text="已检测到 Sandboxie，将复用现有环境并更新配置。",
                 fg=SUCCESS,
+            )
+        else:
+            self._sandboxie_status.config(
+                text="必须安装 Sandboxie 以确保安全隔离运行环境。",
             )
 
         # ── Weixin plugin option ──
@@ -505,10 +489,6 @@ class DeployerApp(tk.Tk):
         self._complete_icon = tk.Label(self._complete_inner, text="", font=self._font_title, bg=PAGE_BG, fg=SUCCESS)
         self._complete_icon.pack(anchor="w")
 
-        self._complete_title = tk.Label(self._complete_inner, text="完成 MicroClaw 安装向导",
-                                         font=self._font_title, bg=PAGE_BG, fg=TEXT_COLOR, anchor="w", justify="left")
-        self._complete_title.pack(fill="x", pady=(0, 10))
-
         self._complete_msg = tk.Label(
             self._complete_inner,
             text="安装程序已在您的电脑上完成 MicroClaw 的安装。点击“完成”退出安装程序。",
@@ -520,6 +500,15 @@ class DeployerApp(tk.Tk):
             wraplength=560,
         )
         self._complete_msg.pack(fill="x")
+
+        self._launch_var = tk.BooleanVar(value=True)
+        self._launch_check = ttk.Checkbutton(
+            self._complete_inner,
+            text="立即启动 MicroClaw",
+            variable=self._launch_var,
+            style="Wizard.TCheckbutton",
+        )
+        self._launch_check.pack(anchor="w", pady=(12, 0))
 
         self._pages.append(p3)
 
@@ -597,8 +586,34 @@ class DeployerApp(tk.Tk):
         self.destroy()
 
     def _on_finish(self):
-        """Handle '完成' button — close the installer."""
+        """Handle '完成' button — optionally launch desktop, then close."""
+        if self._launch_var.get() and not self._failed:
+            self._launch_desktop()
         self.destroy()
+
+    def _launch_desktop(self):
+        """Launch MicroClaw via the desktop shortcut (uses Sandboxie if configured)."""
+        import subprocess
+        desktop = Path.home() / "Desktop"
+        shortcut = desktop / "MicroClawDesktop.lnk"
+        if not shortcut.exists():
+            # Try Chinese Desktop folder name
+            try:
+                import winreg
+                key = winreg.OpenKey(
+                    winreg.HKEY_CURRENT_USER,
+                    r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+                )
+                desktop_val, _ = winreg.QueryValueEx(key, "Desktop")
+                winreg.CloseKey(key)
+                shortcut = Path(os.path.expandvars(desktop_val)) / "MicroClawDesktop.lnk"
+            except Exception:
+                pass
+        if shortcut.exists():
+            try:
+                os.startfile(str(shortcut))
+            except Exception:
+                pass
 
     def _on_cancel_install(self):
         if self._running:
@@ -620,21 +635,6 @@ class DeployerApp(tk.Tk):
         if self._current_page == 1:
             can_install = self._sandboxie_var.get() or self._sandboxie_already_installed
             self._btn_next.config(state="normal" if can_install else "disabled")
-
-    def _on_skill_manager(self):
-        preselected = self._selected_skills if self._selected_skills is not None else get_windows_skills()
-        preselected_managed = (self._selected_managed_skills
-                               if self._selected_managed_skills is not None
-                               else get_windows_managed_skills())
-        dialog = SkillManagerDialog(self, preselected=preselected,
-                                    preselected_managed=preselected_managed)
-        self.wait_window(dialog)
-        if dialog.result is not None:
-            self._selected_skills = dialog.result
-            self._selected_managed_skills = dialog.managed_result
-            nb = len(dialog.result)
-            nm = len(dialog.managed_result) if dialog.managed_result else 0
-            self._skill_status.config(text=f"已选择 {nb} 个内置技能，{nm} 个托管技能。")
 
     def _reset_progress_view(self, title: str, description: str, detail_title: str):
         self._page2_title.config(text=title)
@@ -664,13 +664,9 @@ class DeployerApp(tk.Tk):
         else:
             self.config.set("npm.registry", "https://registry.npmmirror.com")
 
-        skills = self._selected_skills if self._selected_skills is not None else get_windows_skills()
-        managed_skills = (self._selected_managed_skills
-                          if self._selected_managed_skills is not None
-                          else get_windows_managed_skills())
         self.config.set("skills.enable", True)
-        self.config.set("skills.allowBundled", skills)
-        self.config.set("skills.allowManaged", managed_skills)
+        self.config.set("skills.allowBundled", get_windows_skills())
+        self.config.set("skills.allowManaged", get_windows_managed_skills())
 
         # Apply custom install directory
         install_dir = self._install_dir_var.get().strip()
@@ -891,11 +887,12 @@ class DeployerApp(tk.Tk):
             self._completion_header_desc = "安装程序已在您的电脑上完成 MicroClaw 的安装。"
             self._set_progress(100, "安装完成。")
             self._complete_icon.config(text="", fg=SUCCESS)
-            self._complete_title.config(text="完成 MicroClaw 安装向导", fg=TEXT_COLOR)
-            msg = "安装程序已在您的电脑上完成 MicroClaw 的安装。点击“完成”退出安装程序。"
+            msg = "点击“完成”退出安装程序。"
             if self._sandboxie_var.get() and WindowsSetup.is_sandboxie_installed():
                 msg += "\n\n桌面快捷方式也已配置为可使用沙箱安全启动。"
             self._complete_msg.config(text=msg)
+            self._launch_check.pack(anchor="w", pady=(12, 0))
+            self._launch_var.set(True)
             self._show_page(3)
         self.after(0, _do)
 
@@ -905,8 +902,8 @@ class DeployerApp(tk.Tk):
             self._completion_header_title = "安装失败"
             self._completion_header_desc = "安装程序未能成功完成安装。"
             self._complete_icon.config(text="", fg=ERROR)
-            self._complete_title.config(text="MicroClaw 安装向导未能正常完成", fg=ERROR)
             self._complete_msg.config(text=f"{msg}\n\n请查看前面的状态详情后重试。")
+            self._launch_check.pack_forget()
             self._show_page(3)
             self._btn_next.config(text="重试", command=self._on_retry, state="normal")
             self._btn_cancel.grid()
@@ -982,8 +979,8 @@ class DeployerApp(tk.Tk):
             self._completion_header_desc = "安装程序已从您的电脑中移除 MicroClaw。"
             self._set_progress(100, "卸载完成。")
             self._complete_icon.config(text="", fg=SUCCESS)
-            self._complete_title.config(text="MicroClaw 已成功移除", fg=TEXT_COLOR)
-            self._complete_msg.config(text="安装程序已从您的电脑中移除 MicroClaw。点击“完成”退出安装程序。")
+            self._complete_msg.config(text="点击“完成”退出安装程序。")
+            self._launch_check.pack_forget())
             self._show_page(3)
         self.after(0, _do)
 
@@ -992,8 +989,8 @@ class DeployerApp(tk.Tk):
             self._completion_header_title = "卸载失败"
             self._completion_header_desc = "安装程序未能完整移除 MicroClaw。"
             self._complete_icon.config(text="", fg=ERROR)
-            self._complete_title.config(text="卸载过程未能正常完成", fg=ERROR)
             self._complete_msg.config(text=f"{msg}")
+            self._launch_check.pack_forget()
             self._show_page(3)
             self._btn_next.config(text="重试", command=self._on_uninstall, state="normal")
             self._btn_cancel.grid()
